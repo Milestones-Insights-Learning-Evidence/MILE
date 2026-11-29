@@ -8,7 +8,7 @@
 #
 # Planned roadmap extensions to this rule file:
 # - Phase 2 (Persistence): PostgreSQL connection pool saturation, wait duration, and query/tx error alerts.
-# - Phase 5 (Workers & Outbox): Asynq queue depth, oldest pending outbox age, and failed notification delivery alerts.
+# - Phase 5 (Background jobs & Outbox): PostgreSQL job queue depth, oldest pending outbox age, and failed notification delivery alerts.
 # - Phase 6 & 7 (Scheduled Jobs & Retention): Overdue SLA sweeps, review snapshot generation failures, and retention erasure alerts.
 
 groups:
