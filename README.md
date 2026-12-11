@@ -8,18 +8,21 @@ Built as a single Go binary (`mile`) with an embedded static UI (arriving in Pha
 
 ## Architecture & Open-Core Boundaries
 
-MILE follows a strict physical and compile-time separation between its MIT-licensed Community core and proprietary Enterprise extensions:
+This repository is the whole Community edition, and every file in it is MIT-licensed:
 
 | Path | License | Responsibility |
 | --- | --- | --- |
-| `cmd/mile/` | MIT | Process entry point (`serve`, `version`, `help`; `migrate`, `backup`, `restore` and others in later phases). Background work runs inside `serve`; there is no separate worker process. |
+| `cmd/mile/` | MIT | A thin `main` that calls `app.Main`. |
+| `app/` | MIT | Exported entry point: the `serve`, `version` and `help` commands (`migrate`, `backup`, `restore` and others in later phases). Background work runs inside `serve`; there is no separate worker process. |
+| `extension/` | MIT | Exported bridge (`Bridge`, `Community()`) through which an edition built in another repository adds routes and features. The Community bridge adds nothing (ADR-06). |
 | `internal/config/` | MIT | Validated environment configuration (`MILE_*` only), timeout bounds, and `_FILE` secret loading. |
 | `internal/api/` | MIT | HTTP server, graceful drain lifecycle, security headers, request limits, and RFC 9457 Problem Details. |
 | `internal/observability/` | MIT | Structured JSON logging (`log/slog`) and instance-scoped Prometheus metrics (`mile_*`). |
-| `internal/enterprise/` | MIT | Compile-time bridge interface (`//go:build !ee` vs `//go:build ee`). Neither stub grants paid capabilities without Phase 9 license verification. |
 | `db/`, `ui/` | MIT | SQL migrations/queries (Phase 2) and static SvelteKit frontend (Phase 4). |
 | `deploy/`, `docs/` | MIT | Prometheus/Grafana monitoring assets, operational runbooks, ADRs, and governance documentation. See `docs/governance/LICENSING_BOUNDARIES.md` §2 for the exact per-path mapping. |
-| `ee/` | Proprietary (`ee/EULA.md`) | Enterprise-only SAML/OIDC, SCIM, PBAC, SIEM, and RS256 `.lic` verification (Phase 9). Never imported by Community builds. |
+| `test/extension-module/` | MIT | A separate Go module that CI builds from outside this repository to prove another repository can use `app` and `extension`. |
+
+The Enterprise edition is not in this repository. It is built in a private repository that imports this module and registers its features through `extension` (ADR-06), and it verifies its licence offline with an Ed25519 key (ADR-08).
 
 ---
 
@@ -27,7 +30,7 @@ MILE follows a strict physical and compile-time separation between its MIT-licen
 
 | Phase | Scope | Status |
 | --- | --- | --- |
-| **Phase 0** | Repository foundation, licensing boundaries, ADRs, CI, and strict config loader | Reopened: realignment with plan v4.0 and a first green CI run |
+| **Phase 0** | Repository foundation, licensing boundaries, ADRs, CI, and strict config loader | Reopened: realignment with plan v4.1; gate evidence in `docs/gates/phase-0.md` |
 | **Phase 1** | HTTP runtime (`mile serve`), graceful drain, RFC 9457 errors, `/healthz`, `/readyz`, `/metrics`, Prometheus/Grafana baseline | Reopened: re-verification in CI |
 | **Phase 2** | PostgreSQL persistence: schema, database roles, append-only protection, migrations, and SQLc adapters | Designed; not yet in the repository |
 | **Phase 3** | Authentication (Argon2id, sessions, CSRF, basic OIDC), roles and permissions, and first-run setup | Planned |
@@ -43,7 +46,7 @@ See [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) for full phase 
 
 - **Go**: `1.26+` (see `go.mod`; module `github.com/Milestones-Insights-Learning-Evidence/MILE`)
 
-### Build Community Edition (Default)
+### Build
 
 ```bash
 go build -o bin/mile ./cmd/mile
@@ -51,19 +54,16 @@ go build -o bin/mile ./cmd/mile
 # Output: mile dev (community)
 ```
 
-### Build with Enterprise Bridge Tag
-
-```bash
-go build -tags ee -o bin/mile-ee ./cmd/mile
-./bin/mile-ee version
-# Output: mile dev (enterprise-preview)
-```
-
 ### Run Tests
 
 ```bash
 go test ./...
-go test -tags ee ./...
+```
+
+The race detector (`go test -race ./...`) needs cgo and a C compiler. CI runs it on Linux; on Windows without a C compiler, run it in a container:
+
+```bash
+docker run --rm -v "${PWD}:/src" -v gomod:/go/pkg/mod -w /src golang:1.26 go test -race ./...
 ```
 
 ---
@@ -73,7 +73,7 @@ go test -tags ee ./...
 ### CLI Subcommands
 
 - `mile serve` *(default when no arguments are passed)*: Validates configuration and starts the HTTP runtime.
-- `mile version`: Prints the version and build edition (`community` or `enterprise-preview`) without loading environment configuration.
+- `mile version`: Prints the version and edition (`community` for this repository's binary) without loading environment configuration.
 - `mile help`: Prints command usage.
 
 ### Configuration Reference

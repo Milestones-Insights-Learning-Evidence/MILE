@@ -79,6 +79,7 @@ Today this means the code in this repository. Everything in this section is cove
 - **Request size limit.** A request body larger than the configured limit is rejected with `413` and a problem-details response.
 - **Bounded metric labels.** Metric labels hold only route patterns, HTTP methods and status codes. An unknown route is recorded as `unmatched` and an unknown method as `OTHER`, so a client cannot create new metric series or put a URL into a label.
 - **No content sniffing.** Every response carries `X-Content-Type-Options: nosniff`.
+- **Browser security headers.** Every response, including error responses, carries a Content-Security-Policy limited to the server's own origin, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and a `Permissions-Policy` that turns off the camera, microphone and location. `Strict-Transport-Security` is sent on requests that arrive over HTTPS, and not otherwise.
 
 ## 5. Security design and its status
 
@@ -93,7 +94,7 @@ This section states the design so that reviewers and operators know what to expe
 | No telemetry of any kind, no usage reporting, no update check, and no use of customer data to train any model. Metrics, logs and traces exist only for the customer's own monitoring. | Designed |
 | The Enterprise licence is verified offline. | Designed |
 | Support is by email. Nothing in the software sends, uploads or opens a support channel. The `support-bundle` command only writes a redacted local file that the customer may choose to attach. | Designed |
-| The web interface loads nothing from third-party origins, enforced by a Content-Security-Policy. Links users add open without a referrer, and the server never fetches them. | Partly built: every response already carries a Content-Security-Policy limited to the server's own origin, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and a restrictive `Permissions-Policy`, but no test checks them yet. The web interface arrives in Phase 4. |
+| The web interface loads nothing from third-party origins, enforced by a Content-Security-Policy. Links users add open without a referrer, and the server never fetches them. | Built and tested for the server's responses (see section 4). The web interface arrives in Phase 4 and must keep working under the same policy. |
 
 ### Database
 

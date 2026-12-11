@@ -32,7 +32,7 @@
     },
     {
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "description": "Reports active build version and edition (community or enterprise-preview) via mile_build_info.",
+      "description": "Reports active build version and edition (community, or the name an edition built on MILE reports) via mile_build_info.",
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "thresholds" },
@@ -290,7 +290,7 @@
     },
     {
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
-      "description": "Separates 2xx successes, expected 409/428 domain responses (stale board conflict and synchronous intercept precondition required), other 4xx client errors, and 5xx server faults.",
+      "description": "Separates 2xx successes, expected 409/428 domain responses (409: stale task version; 428: a backward move that needs a reason), other 4xx client errors, and 5xx server faults.",
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "palette-classic" },

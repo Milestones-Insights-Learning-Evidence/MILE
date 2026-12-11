@@ -85,3 +85,23 @@ DEC83, plan v4.1. One change renames everything that said MOAJ.
 | Compose database user, password and name `moaj` | `mile` (matches the Phase 2 schema's `mile` roles) |
 
 `docs/SCHEMA.md` now matches `db/SCHEMA.md`. The plan and the entries above this one keep the old name, because they record history.
+
+---
+
+## Phase 0 completion - 2026-12-05
+
+The remaining Phase 0 work items of plan v4.1. Gate evidence: [`docs/gates/phase-0.md`](gates/phase-0.md).
+
+| Change | Detail |
+| --- | --- |
+| CI: DCO check | The advisory CLA job is replaced by `DCO sign-off on every commit`, which checks each commit a pull request adds for a `Signed-off-by` line carrying its author's email. Job names shortened so they can be required status checks. |
+| Compose and alerts | The Valkey service and its header references removed from `deploy/docker-compose.yml`; the Phase 5 alert roadmap names the PostgreSQL job queue instead of Asynq. |
+| Edition boundary (ADR-06) | **Breaking for anything built on the old layout.** `ee/`, the `ee` build tag, `bin/mile-ee`, `make build-ee`/`test-ee` and `internal/enterprise` are removed. New exported packages: `app` (`Main`, `Run`, `Options`, `Name`) and `extension` (`Bridge`, `Community()`). `cmd/mile` is a thin `main` that calls `app.Main`. The edition reported by `version` and `mile_build_info` is `community`; `enterprise-preview` no longer exists. An extension's route that conflicts with a core route is a start-up error, and an edition name outside `[a-z0-9-]{1,32}` is refused. `ee/EULA.md` is removed; the EULA belongs in the private repository, and the git history keeps the old text. |
+| Out-of-module test | `test/extension-module` is a separate Go module. `make extension-test` copies it outside the repository, points it at the checkout and runs a test that registers a stub bridge and starts the server. CI runs it. |
+| Boundary check | `make boundary-check` now fails if `ee/` exists or if any module of the MILE organisation other than this one is in the dependency graph. CI calls the Makefile target. |
+| Monitoring checks in CI | New job `Monitoring Assets (promtool and Grafana)`: `promtool check config` and `check rules`, and a real Grafana that must load the dashboard with all its panels. |
+| Security headers test | `TestSecurityHeaders` checks the CSP, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy` and `nosniff` on success and error responses, and `Strict-Transport-Security` only over HTTPS. `SECURITY.md` moves the row from "Partly built" to "Built and tested". |
+| `LICENSE` | Standard MIT text. The boundary notice excluding `ee/` is gone with the folder, and so is its claim that `docs/` and `deploy/` were available under `CC-BY-4.0`, which was never in effect (`LICENSING_BOUNDARIES.md` §2). |
+| ADRs | ADR-03 rewritten for the backward-move prompt and renamed `ADR-03-backward-move-prompt.md`. New: ADR-04 (reason vocabularies, versions, confirmation, undo, block approval), ADR-05 (one process with a PostgreSQL queue), ADR-06 (edition boundary). ADR-01 item 6 superseded by ADR-06. ADR-02 corrected: erasure log written by the database, its copy in the backup folder, full replay on restore, backup lifetime, four roles, no `mile worker`. |
+| Superseded scaffolds | `db/migrations/001_core_ledger.sql` and `db/query/ledger.sql` removed: placeholders for the old six-code design, replaced by the Phase 2 migrations. The UI prompt scaffold's comment now describes the reason lists. |
+| Documents | README, CONTRIBUTING, `LICENSING_BOUNDARIES.md`, `DEPENDENCY_LICENSES.md`, `docs/operations/monitoring.md` and the dashboard description describe the two-repository layout and the single build. RS256 replaced by Ed25519 wherever the licence key is named. |

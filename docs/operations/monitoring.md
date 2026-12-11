@@ -42,7 +42,7 @@ A container that serves published traffic must bind beyond loopback, so **the to
 
 | Metric Name | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `mile_build_info` | Gauge | `version`, `edition` | Constant `1` identifying the running binary version and edition (`community` or `enterprise-preview`). |
+| `mile_build_info` | Gauge | `version`, `edition` | Constant `1` identifying the running binary version and edition: `community`, or the name that an edition built on MILE reports through `extension.Bridge` (ADR-06). |
 | `mile_process_start_time_seconds` | Gauge | *(none)* | Unix epoch timestamp (seconds) recorded when the `Metrics` registry is initialized. Used for cross-platform uptime (`time() - mile_process_start_time_seconds`) and restart detection (`changes(mile_process_start_time_seconds[15m])`). |
 | `mile_http_requests_total` | Counter | `route`, `method`, `status` | Total completed HTTP requests. |
 | `mile_http_request_duration_seconds` | Histogram | `route`, `method` | HTTP request execution latency in seconds using standard Prometheus buckets (`0.005` to `10` seconds). |

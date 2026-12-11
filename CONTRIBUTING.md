@@ -2,24 +2,26 @@
 
 Thank you for your interest in contributing to **MILE (Milestones, Insight, Learning & Evidence)**. MILE is a self-hosted, open-core intern management system that converts everyday task workflow movements into transparent, reviewable HR and mentorship evidence.
 
-Before submitting a pull request, please review the repository boundaries, the Developer Certificate of Origin (DCO) sign-off rule, build tags, and verification gates below.
+Before submitting a pull request, please review the repository boundary, the Developer Certificate of Origin (DCO) sign-off rule, and the verification gates below.
 
 ---
 
 ## 1. Repository Structure & Open-Core Licensing Boundaries
 
-MILE uses a **Single-Repository Open-Core** layout (`IMS-GOV-01` §1). Contributions must respect the boundary between the MIT-licensed Community Edition and the proprietary Enterprise Edition (`ee/`):
+This repository is the whole Community edition, and every file in it is MIT-licensed. The Enterprise edition is built in a separate private repository that imports this module (ADR-06), so no proprietary code is ever contributed here.
 
 | Path | Edition & License | Description |
 | :--- | :--- | :--- |
-| `cmd/mile/` | Community (MIT) | Single-binary CLI entry point (`mile serve`, `mile version`, `mile help`; `migrate`, `backup`, `restore` and others in later phases). |
-| `internal/` | Community (MIT) | Today: `config`, `api`, `observability`, `enterprise`. Planned (plan §6.1): `auth`, `workflow`, `reason`, `hr`, `db`, `jobs`, `notify`, `retention`, `backup`, `realtime`. |
+| `cmd/mile/` | Community (MIT) | A thin `main` that calls `app.Main`. |
+| `app/` | Community (MIT) | Exported entry point: `serve`, `version`, `help` (`migrate`, `backup`, `restore` and others in later phases). |
+| `extension/` | Community (MIT) | Exported bridge for editions built in other repositories. Part of the public API: see §4. |
+| `internal/` | Community (MIT) | Today: `config`, `api`, `observability`. Planned (plan §6.1): `auth`, `workflow`, `reason`, `hr`, `db`, `jobs`, `notify`, `retention`, `backup`, `realtime`. |
 | `db/` | Community (MIT) | Embedded Goose SQL migrations (`db/migrations/`) and SQLc query files (`db/query/`). |
 | `ui/` | Community (MIT) | SvelteKit static frontend (`mile-ui`) embedded into the Go binary. |
 | `docs/`, `deploy/` | Community (MIT) | Architecture Decision Records (`docs/adr/`), governance docs (`docs/governance/`), operations runbooks (`docs/operations/`), and container/monitoring manifests. `IMS-GOV-01` §1 additionally calls for `CC-BY-4.0` on documentation prose, but no `CC-BY-4.0` notice exists in the repository yet, so everything here is MIT today (tracked in `docs/governance/LICENSING_BOUNDARIES.md` §5). |
-| `ee/` | **Enterprise (Proprietary EULA)** | Enterprise-only modules (`ee/auth/`, `ee/rbac/`, `ee/audit/`, `ee/license/`) governed exclusively by `ee/EULA.md`. |
+| `test/extension-module/` | Community (MIT) | A separate Go module that CI builds from outside this repository (`make extension-test`). |
 
-See `docs/governance/LICENSING_BOUNDARIES.md` for full details on build-tag separation and licensing rules.
+See `docs/governance/LICENSING_BOUNDARIES.md` for the licensing rules and how the boundary is checked.
 
 ---
 
@@ -48,9 +50,9 @@ There is no Contributor License Agreement. Contributions stay under the MIT Lice
 ## 3. Development Prerequisites
 
 - **Go Toolchain:** Go `1.26.x`, latest patch (`go.mod` declares `go 1.26.0` as a minimum, not a pin; CI uses `go-version: 1.26.x`). Module path `github.com/Milestones-Insights-Learning-Evidence/MILE` per `D1`.
-- **Formatting & Static Analysis:** `gofmt` (standard library), `go vet`, `staticcheck`, and `govulncheck`. Run `make vet` and `make staticcheck`: both run twice, once with default tags and once with `-tags ee`, because files behind `//go:build ee` are invisible to a default-tag analysis.
+- **Formatting & Static Analysis:** `gofmt` (standard library), `go vet`, `staticcheck`, and `govulncheck`. Run `make vet` and `make staticcheck`.
 - **Database (Phase 2+):** PostgreSQL 16. PostgreSQL is the only service MILE depends on: background jobs, scheduling and the notification outbox also run on it (Phase 5).
-- **Running tests on Windows:** Smart App Control blocks the unsigned test binaries that `go test` builds. Run the suite in a Linux container instead, which also matches CI: `docker run --rm -v "${PWD}:/src" -v gomod:/go/pkg/mod -w /src golang:1.26 go test -race ./...`
+- **Running tests on Windows:** Windows Smart App Control blocks the unsigned binaries that `go test` and `go install` build, including `gopls`. Either turn it off, or run the suite in a Linux container, which also matches CI. The race detector also needs cgo and a C compiler, so on Windows it is easiest in the container: `docker run --rm -v "${PWD}:/src" -v gomod:/go/pkg/mod -w /src golang:1.26 go test -race ./...`
 - **Third-Party Dependency Policy (`NFR-03`):**
   - Distributed runtime dependencies must use approved permissive licenses (`MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `Apache-2.0`, `ISC`, `PostgreSQL`).
   - Strongly reciprocal or source-available copyleft licenses (`GPL-2.0`, `GPL-3.0`, `AGPL-3.0`, `LGPL-*`, `SSPL-*`, `RSAL-*`, `EUPL-*`) are strictly prohibited in distributed artifacts.
@@ -58,18 +60,13 @@ There is no Contributor License Agreement. Contributions stay under the MIT Lice
 
 ---
 
-## 4. Community vs. Enterprise (`-tags ee`) Build Rules
+## 4. The Edition Boundary and the Public API
 
-MILE compiles two distinct editions from the same repository using Go build constraints:
+There is one build and one binary. The Enterprise edition is a private repository that imports this module (ADR-06), so:
 
-1. **Community Edition (Default — `//go:build !ee`):**
-   - Built with standard commands (`go build -o bin/mile ./cmd/mile` or `make build`).
-   - Uses `internal/enterprise/bridge_community.go` safe no-op/Community stubs.
-   - **Strict Rule:** No package compiled in the default Community build may import any package under `github.com/Milestones-Insights-Learning-Evidence/MILE/ee/...`. This is enforced by `make boundary-check` and CI.
-2. **Enterprise Edition (`-tags ee` — `//go:build ee`):**
-   - Built with `go build -tags ee -o bin/mile-ee ./cmd/mile` or `make build-ee`.
-   - Uses `internal/enterprise/bridge_ee.go` to wire enterprise modules once implemented in Phase 9.
-   - Both editions must compile cleanly and pass all tests on every pull request.
+- **Never add Enterprise code here.** No `ee/` folder, no edition build tags, and no import of a private module. `make boundary-check` fails on an `ee/` folder or on a dependency on any other module of the MILE organisation; reviewers catch the rest.
+- **`app/` and `extension/` are a public API.** The private repository builds on them, and code under `internal/` is invisible to it. A change to their exported names or behaviour can break the Enterprise edition: call it out in the pull request, add a `docs/CHANGELOG.md` entry, and keep `make extension-test` passing.
+- **Add a registration point to `extension.Bridge` only with the subsystem it extends**, and record it in ADR-06.
 
 ---
 
@@ -81,24 +78,28 @@ Before opening or updating a pull request, run the full local verification suite
 # 1. Verify formatting (must produce zero unformatted files)
 make fmt-check
 
-# 2. Run go vet on both Community and Enterprise build tags
+# 2. Static analysis
 make vet
+make staticcheck
 
-# 3. Verify Community build never imports ee/
+# 3. Verify the edition boundary: no ee/ folder, no other MILE organisation module
 make boundary-check
 
 # 4. Verify dependency licenses against the permissive allowlist
 make license-check
 
-# 5. Run unit and race tests for both Community and Enterprise builds
+# 5. Run unit tests, and the race detector (needs cgo; see section 3 for Windows)
 make test
-make test-ee
 make test-race
 
-# 6. Build both Community and Enterprise binaries (./bin/mile and ./bin/mile-ee)
+# 6. Build and test an extension from a copy outside this module
+make extension-test
+
+# 7. Build the binary (./bin/mile)
 make build
-make build-ee
 ```
+
+CI also checks the Prometheus configuration and alert rules with `promtool`, loads the Grafana dashboard into Grafana, and checks every commit for a DCO sign-off.
 
 ### Coding & Privacy Guidelines for Contributors
 - **No Secrets or PII in Logs/Metrics:** Never log raw passwords, session tokens, database credentials, cryptographic keys, or free-text intern evaluation notes. Never use `user_id`, `task_id`, raw URLs, or email addresses as Prometheus metric labels (`mile_*`).
