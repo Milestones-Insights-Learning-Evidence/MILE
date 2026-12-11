@@ -39,54 +39,39 @@ jobs:
             exit 1
           fi
 
-      - name: Run go vet (Community & Enterprise)
-        run: |
-          go vet ./...
-          go vet -tags ee ./...
+      - name: Run go vet
+        run: go vet ./...
 
-      - name: Run staticcheck (Community, default build tags)
+      - name: Run staticcheck
         uses: dominikh/staticcheck-action@v1.3.0
         with:
           version: "latest"
           install-go: false
-
-      # Files behind //go:build ee are invisible to the default run above, so the
-      # Enterprise build tag is analysed in a second pass.
-      - name: Run staticcheck (Enterprise, -tags ee)
-        uses: dominikh/staticcheck-action@v1.3.0
-        with:
-          version: "latest"
-          install-go: false
-          build-tags: ee
 
       - name: Run govulncheck
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
 
-      - name: Verify Community build never imports proprietary ee/ packages
-        run: |
-          ee_imports="$(go list -deps ./cmd/mile | grep '^github.com/Milestones-Insights-Learning-Evidence/MILE/ee' || true)"
-          if [ -n "$ee_imports" ]; then
-            echo "::error::Community build imports proprietary ee/ packages:"
-            echo "$ee_imports"
-            exit 1
-          fi
-          echo "OK: Community dependency graph is isolated from ee/."
+      # The Enterprise edition is a private repository that imports this module
+      # (ADR-06). This module must never depend on it, and ee/ must not return.
+      - name: Verify the edition boundary
+        run: make boundary-check
 
-      - name: Run unit tests with race detector (Community)
+      - name: Run unit tests with race detector
         run: go test -v -race ./...
 
-      - name: Run unit tests with race detector (Enterprise -tags ee)
-        run: go test -v -race -tags ee ./...
+      # Plan section 6.4: build a module from outside this repository's tree that
+      # registers a stub through package extension and starts the server through
+      # package app, the way the private Enterprise repository will.
+      - name: Build and test an extension from outside this module
+        run: make extension-test EXTENSION_TEST_DIR="$RUNNER_TEMP/extension-module"
 
-      - name: Compile Community & Enterprise single binaries
+      - name: Compile the single binary
         run: |
           mkdir -p bin
           go build -trimpath -o bin/mile ./cmd/mile
-          go build -trimpath -tags ee -o bin/mile-ee ./cmd/mile
           ./bin/mile version
-          ./bin/mile-ee version
 
   # Every distributed dependency must use an approved permissive licence (NFR-03).
   license-gate:
@@ -122,6 +107,56 @@ jobs:
           else
             echo "UI dependencies not installed yet (Phase 4 scaffold); skipping npm license-checker."
           fi
+
+  # The scrape configuration and alert rules must pass promtool, and the dashboard
+  # must load in a real Grafana (Phase 0 gate). Image tags are pinned so a new
+  # upstream release cannot change the result of an unchanged pull request.
+  monitoring:
+    name: Monitoring Assets (promtool and Grafana)
+    runs-on: ubuntu-latest
+    env:
+      PROMETHEUS_IMAGE: prom/prometheus:v3.5.0
+      GRAFANA_IMAGE: grafana/grafana:12.1.0
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check the Prometheus configuration and alert rules
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring:/m:ro" "$PROMETHEUS_IMAGE" check config /m/prometheus.yml
+          docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring:/m:ro" "$PROMETHEUS_IMAGE" check rules /m/alerts.yml
+
+      - name: Load the dashboard into Grafana
+        run: |
+          dir="$RUNNER_TEMP/grafana"
+          mkdir -p "$dir/dashboards"
+          cp deploy/monitoring/grafana-dashboard.json "$dir/dashboards/"
+          printf 'apiVersion: 1\nproviders:\n  - name: mile\n    type: file\n    options:\n      path: /var/lib/grafana/dashboards\n' > "$dir/dashboards.yml"
+          printf 'apiVersion: 1\ndatasources:\n  - name: Prometheus\n    type: prometheus\n    url: http://127.0.0.1:9090\n    isDefault: true\n' > "$dir/datasources.yml"
+          docker run -d --name grafana -p 127.0.0.1:3000:3000 \
+            -v "$dir/dashboards.yml:/etc/grafana/provisioning/dashboards/mile.yml:ro" \
+            -v "$dir/datasources.yml:/etc/grafana/provisioning/datasources/mile.yml:ro" \
+            -v "$dir/dashboards:/var/lib/grafana/dashboards:ro" \
+            "$GRAFANA_IMAGE"
+          for attempt in $(seq 60); do
+            if curl -fsS -u admin:admin http://127.0.0.1:3000/api/dashboards/uid/mile-phase1-runtime -o "$dir/loaded.json"; then
+              break
+            fi
+            sleep 2
+          done
+          if [ ! -s "$dir/loaded.json" ]; then
+            echo "::error::Grafana did not load the dashboard with uid mile-phase1-runtime."
+            docker logs grafana | tail -n 50
+            exit 1
+          fi
+          python3 - "$dir/loaded.json" deploy/monitoring/grafana-dashboard.json <<'EOF'
+          import json, sys
+          loaded = json.load(open(sys.argv[1]))["dashboard"]
+          source = json.load(open(sys.argv[2]))
+          if len(loaded["panels"]) != len(source["panels"]):
+              sys.exit(f"Grafana loaded {len(loaded['panels'])} panels; the file has {len(source['panels'])}.")
+          print(f"OK: Grafana loaded '{loaded['title']}' with {len(loaded['panels'])} panels.")
+          EOF
 
   # Every commit in a pull request must carry a Developer Certificate of Origin
   # sign-off from its own author (CONTRIBUTING.md §2). A sign-off is a statement
