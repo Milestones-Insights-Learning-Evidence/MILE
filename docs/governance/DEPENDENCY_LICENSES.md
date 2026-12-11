@@ -22,8 +22,8 @@ Per `docs/IMPLEMENTATION_PLAN.md` Appendix A and §7 (Phase 0), the following fo
 Because `docs/IMPLEMENTATION_PLAN.md` §8 requires the shipped dependency licences to be checked for each release, MILE strictly distinguishes between two categories of third-party software:
 
 ### 2.1 Distributed Runtime Dependencies (Strict Permissive Gate)
-- **Definition:** Any Go module (`go.mod`), JavaScript/TypeScript package (`ui/package.json`), CSS/font asset, or embedded binary artifact that is compiled into, linked with, or bundled inside the shipped `mile` single binary (Community `bin/mile` or Enterprise `bin/mile-ee`) or container image.
-- **Legal Impact:** Because the `mile` binary is distributed under both the MIT License (Community) and the proprietary MILE Enterprise EULA (`ee/EULA.md`), every distributed runtime dependency **must** carry an approved permissive license with zero reciprocal/copyleft viral obligations.
+- **Definition:** Any Go module (`go.mod`), JavaScript/TypeScript package (`ui/package.json`), CSS/font asset, or embedded binary artifact that is compiled into, linked with, or bundled inside the shipped `mile` single binary (`bin/mile`) or container image. The Enterprise binary, built in the private repository (ADR-06), contains every one of these dependencies too.
+- **Legal Impact:** The same code ships under the MIT License in the Community binary and inside the proprietary Enterprise binary under its EULA. Every distributed runtime dependency **must** therefore carry an approved permissive license with zero reciprocal/copyleft obligations. The private repository runs the same check on its own additional dependencies.
 
 ### 2.2 Non-Distributed Build, Code-Generation, and CI Tools
 - **Definition:** Standalone developer and CI executables invoked during build, code generation, linting, or testing whose own source code is **not** linked into the compiled `mile` binary (unless a runtime library package is separately imported in `go.mod`).
@@ -85,7 +85,7 @@ Every direct and indirect module present in `go.mod` as of Phase 0/Phase 1 has b
 ## 5. Verification Procedure
 
 1. **Deterministic Allowlist Check (`make license-check`):**
-   - Queries the modules that are actually **linked into the shipped binaries** - `go list -deps -f '{{with .Module}}{{.Path}}{{end}}' ./cmd/mile`, run for both the Community and `-tags ee` builds and pinned to the distributed `GOOS=linux GOARCH=amd64` - and verifies that each one appears in the approved permissive inventory in Section 4. Any unreviewed module fails the gate with instructions to verify its SPDX license and update this document.
+   - Queries the modules that are actually **linked into the shipped binaries** - `go list -deps -f '{{with .Module}}{{.Path}}{{end}}' ./cmd/mile`, pinned to the distributed `GOOS=linux GOARCH=amd64` - and verifies that each one appears in the approved permissive inventory in Section 4. Any unreviewed module fails the gate with instructions to verify its SPDX license and update this document.
    - `go list -m all` is deliberately **not** used: even with module-graph pruning it reports test-only dependencies of dependencies (`stretchr/testify`, `alecthomas/kingpin`, `json-iterator/go`, `golang.org/x/net`, and ~20 more pulled in by `prometheus/common`'s own test suite) that are never compiled into `bin/mile`. Gating on that set contradicts the Section 2.2 distinction between distributed artifacts and build/test tooling, and would fail the build on software MILE does not distribute.
    - The `GOOS` pin matters: `github.com/prometheus/procfs` is linked only on Linux, so a developer running the gate on Windows or macOS would otherwise exercise a different module set than CI and the container image.
 2. **Automated Upstream License Classification (`go-licenses`):**
