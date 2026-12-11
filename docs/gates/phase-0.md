@@ -1,16 +1,16 @@
 # Phase 0 gate record: foundation realignment
 
 - Plan: `docs/IMPLEMENTATION_PLAN.md` v4.1, section 7, Phase 0
-- Date: 2026-12-05
+- Date: 2026-12-05; merged 2026-12-11
 - Branch: `feat/p0-compose-cleanup`, on top of `main` at `501a485` (PR #1 merged)
-- Commit: to be filled in with the merge commit of this branch
-- State: **local verification complete; waiting for the CI run on the pull request and for the owner's answers below**
+- Commit: `7eda456`, the merge of PR #2 into `main`
+- State: **every condition that can be checked in the repository passes, and CI is green on the pull request and on `main`. The comparison with decisions workbook version 9 (section 2) and the owner's answers (section 5) remain.**
 
 ## 1. Work items
 
 | Plan work item | Result | Where |
 | --- | --- | --- |
-| Keep CI green on Linux; record the run | CI passed on PR #1. This branch adds a fourth job (monitoring assets); its run is recorded in section 3 once the pull request is open. | `.github/workflows/ci-license-gate.yml` |
+| Keep CI green on Linux; record the run | Done: CI passed on PR #1 and on PR #2, which added a fourth job for the monitoring assets. The runs are in section 3. | `.github/workflows/ci-license-gate.yml` |
 | Fixes F1 to F12 | F1 to F11 applied on 2026-11-07 (`docs/CHANGELOG.md`, "Audit remediation"). F4, the mislabelled CLA step, is now replaced by the DCO check. F12, the security policy, is the `SECURITY.md` of 21 November. | `docs/CHANGELOG.md` |
 | Remove Valkey | Settings and tests (2026-11-20), documents and dependency inventory (2026-11-20), Compose service and the Asynq alert note (this branch). | `internal/config`, `deploy/` |
 | Replace `SECURITY.md` | Done on 2026-11-21; the security-headers row is now "Built and tested". | `SECURITY.md` |
@@ -24,7 +24,7 @@
 
 | Condition | Result |
 | --- | --- |
-| CI is green with the commands and results recorded | Local Linux run: section 3. CI run for this branch: pending the push. |
+| CI is green with the commands and results recorded | Pass: local Linux run and both CI runs, section 3. |
 | Alert rules and scrape configuration pass their checkers | Pass: `promtool check config` and `check rules`, Prometheus v3.5.0, "5 rules found". Also a CI job from this branch on. |
 | The dashboard loads | Pass: Grafana 12.1.0 provisioned `deploy/monitoring/grafana-dashboard.json`; the API returned `uid` `mile-phase1-runtime` with all 12 panels and no provisioning error. Also a CI job from this branch on. |
 | No reference to Valkey, Asynq, `OTHER`, CLA or legacy aliases in code, configuration, Compose, CI or current-state documents | Pass, with the exceptions in section 4. Search: `git grep -n -i -E "valkey\|asynq\|redis\|\bOTHER\b\|\bCLA\b\|IMS_\|MINTERN"`, excluding the plan, the changelog and the specification PDFs. |
@@ -58,7 +58,12 @@ Negative check: with an ee/ folder present, make boundary-check fails as expecte
 
 Windows host: `go build ./...`, `go vet ./...` and `go test -count=1 ./...` pass (the race detector needs cgo, so it runs in the container).
 
-CI run on the pull request: *to be added*.
+CI, `.github/workflows/ci-license-gate.yml`:
+
+| Run | Event | Commit | Result |
+| --- | --- | --- | --- |
+| [48876447409](https://github.com/Milestones-Insights-Learning-Evidence/MILE/actions/runs/48876447409) | Pull request #2 | `284503d` | All four jobs passed: build, vet, static analysis and race tests; dependency licences; monitoring assets; DCO sign-off |
+| [48879054830](https://github.com/Milestones-Insights-Learning-Evidence/MILE/actions/runs/48879054830) | Push to `main` | `7eda456` | Passed; the DCO job runs on pull requests only, so it is skipped here |
 
 ## 4. Accepted exceptions and notes
 
