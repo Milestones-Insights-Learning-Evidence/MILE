@@ -106,7 +106,7 @@ These rules were chosen to fill gaps and have not been confirmed one by one (O60
 6. A move from one terminal column to another counts as backward.
 7. Every task has its intern assignee from creation; there is no unassigned backlog.
 
-One question is open (O63): the schema lets the mover undo any move inside the window, forward or backward. DEC14 and DEC39 speak only of backward moves. Undoing a forward move sends the card back without a reason, which is the cheapest honest fix for a slip, and both events are kept.
+O63 is answered (5 December 2026): the mover can undo a forward or a backward move inside the window, as long as it is still the task's latest change (ADR-04 sections 6 and 9). Undoing a forward move sends the card back without a reason, and both events are kept.
 
 ## Consequences
 
