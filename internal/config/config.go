@@ -14,7 +14,8 @@ import (
 	"time"
 )
 
-// Config is shared by the server and future worker processes.
+// Config holds the validated settings of the server process, which also runs
+// background work (ADR-05).
 // Database connectivity is not required by the Phase 1 HTTP skeleton.
 type Config struct {
 	Env               string

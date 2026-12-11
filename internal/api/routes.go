@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/enterprise"
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/extension"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/observability"
 )
 
@@ -19,7 +19,7 @@ type Options struct {
 	Metrics      *observability.Metrics
 	MetricsToken string
 	MaxBodyBytes int64
-	Enterprise   enterprise.Bridge
+	Extension    extension.Bridge
 }
 
 type App struct {
@@ -30,8 +30,10 @@ type App struct {
 func New(options Options) *App {
 	a := &App{}
 	mux := http.NewServeMux()
-	if options.Enterprise != nil {
-		options.Enterprise.RegisterRoutes(mux)
+	// Extension routes go first; a conflicting core route then panics, and
+	// app turns that panic into a start-up error.
+	if options.Extension != nil {
+		options.Extension.RegisterRoutes(mux)
 	}
 	mux.HandleFunc("/healthz", getOnly(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, r, map[string]string{"status": "ok"})

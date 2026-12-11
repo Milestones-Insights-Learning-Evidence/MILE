@@ -211,3 +211,47 @@ func assertProblem(t *testing.T, rr *httptest.ResponseRecorder, status int) {
 		t.Fatalf("invalid problem response: status=%d body=%+v headers=%v", rr.Code, p, rr.Header())
 	}
 }
+
+func TestSecurityHeaders(t *testing.T) {
+	want := map[string]string{
+		"X-Content-Type-Options":  "nosniff",
+		"X-Frame-Options":         "DENY",
+		"Referrer-Policy":         "no-referrer",
+		"Content-Security-Policy": "default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+		"Permissions-Policy":      "camera=(), microphone=(), geolocation=()",
+	}
+	app := New(testOptions(io.Discard))
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{http.MethodGet, "/healthz", http.StatusOK},
+		{http.MethodPost, "/healthz", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/unknown", http.StatusNotFound},
+		{http.MethodGet, "/metrics", http.StatusUnauthorized},
+	} {
+		t.Run(tc.method+tc.path, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			app.ServeHTTP(rr, httptest.NewRequest(tc.method, tc.path, nil))
+			if rr.Code != tc.status {
+				t.Fatalf("status = %d; want %d", rr.Code, tc.status)
+			}
+			for name, value := range want {
+				if got := rr.Header().Get(name); got != value {
+					t.Errorf("%s = %q; want %q", name, got, value)
+				}
+			}
+			if got := rr.Header().Get("Strict-Transport-Security"); got != "" {
+				t.Errorf("Strict-Transport-Security = %q over plain HTTP; want none", got)
+			}
+		})
+	}
+	t.Run("HSTS over TLS", func(t *testing.T) {
+		rr := httptest.NewRecorder()
+		// A target URL starting with https:// makes NewRequest set r.TLS.
+		app.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "https://mile.example/healthz", nil))
+		if got := rr.Header().Get("Strict-Transport-Security"); got != "max-age=31536000" {
+			t.Errorf("Strict-Transport-Security = %q over TLS; want %q", got, "max-age=31536000")
+		}
+	})
+}
