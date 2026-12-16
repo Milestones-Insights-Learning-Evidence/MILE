@@ -152,7 +152,7 @@ func (c Config) Validate() error {
 		loopback = ip.IsLoopback()
 	}
 	if (c.Env == "production" || !loopback) && len(c.MetricsToken) < 32 {
-		problems = append(problems, errors.New("MILE_METRICS_TOKEN must contain at least 32 characters in production or when listening beyond loopback"))
+		problems = append(problems, errors.New("MILE_METRICS_TOKEN or MILE_METRICS_TOKEN_FILE must provide at least 32 characters in production or when listening beyond loopback; generate one with: openssl rand -hex 32"))
 	}
 	if c.Env == "production" && (c.AppDomain == "localhost" || c.AppDomain == "127.0.0.1" || c.AppDomain == "::1") {
 		problems = append(problems, errors.New("MILE_APP_DOMAIN must identify the deployment in production"))

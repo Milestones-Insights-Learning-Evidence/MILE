@@ -143,3 +143,15 @@ func TestSecretFileBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicBindingWithoutTokenSaysHowToFix(t *testing.T) {
+	_, err := load(lookupMap(map[string]string{"MILE_HTTP_ADDR": "0.0.0.0:8000"}))
+	if err == nil {
+		t.Fatal("a public bind without a metrics token was accepted")
+	}
+	for _, want := range []string{"MILE_METRICS_TOKEN_FILE", "openssl rand -hex 32"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not say %q", err, want)
+		}
+	}
+}
