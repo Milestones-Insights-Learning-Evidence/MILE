@@ -105,3 +105,19 @@ The remaining Phase 0 work items of plan v4.1. Gate evidence: [`docs/gates/phase
 | ADRs | ADR-03 rewritten for the backward-move prompt and renamed `ADR-03-backward-move-prompt.md`. New: ADR-04 (reason vocabularies, versions, confirmation, undo, block approval), ADR-05 (one process with a PostgreSQL queue), ADR-06 (edition boundary). ADR-01 item 6 superseded by ADR-06. ADR-02 corrected: erasure log written by the database, its copy in the backup folder, full replay on restore, backup lifetime, four roles, no `mile worker`. |
 | Superseded scaffolds | `db/migrations/001_core_ledger.sql` and `db/query/ledger.sql` removed: placeholders for the old six-code design, replaced by the Phase 2 migrations. The UI prompt scaffold's comment now describes the reason lists. |
 | Documents | README, CONTRIBUTING, `LICENSING_BOUNDARIES.md`, `DEPENDENCY_LICENSES.md`, `docs/operations/monitoring.md` and the dashboard description describe the two-repository layout and the single build. RS256 replaced by Ed25519 wherever the licence key is named. |
+
+---
+
+## Phase 1 re-verification - 2026-12-12
+
+The Phase 1 work items of plan v4.1. Gate evidence: [`docs/gates/phase-1.md`](gates/phase-1.md).
+
+| Change | Detail |
+| --- | --- |
+| Container listening address | **Changes how the image is run.** The image sets `MILE_HTTP_ADDR=0.0.0.0:8000`. Before, it listened on the container's own loopback, so a published port reached nothing. A metrics token is therefore always required in the container. |
+| Start-up error for a missing token | The error names `MILE_METRICS_TOKEN` and `MILE_METRICS_TOKEN_FILE` and says how to generate a token (`openssl rand -hex 32`). Test: `TestPublicBindingWithoutTokenSaysHowToFix`. |
+| Image build | `--build-arg VERSION` sets the version reported by `mile version` and `mile_build_info`. Builder on Go 1.26.12, both stages on Alpine 3.24.4, pinned by digest. `STOPSIGNAL SIGTERM`. New `.dockerignore` keeps `.git`, documents, secrets and `node_modules` out of the build context. |
+| Container smoke test | `deploy/smoke-test.sh`: version, refusal to start without a token and the wording of that error, `/healthz`, `/readyz`, `/metrics` with no, a wrong and the right token, the `HEALTHCHECK`, a clean stop on `SIGTERM` with exit code 0, and no token in the logs. `make container` and `make container-smoke`. CI job `Container Smoke Test`. |
+| Tests with no network | CI job `Tests With Outbound Traffic Blocked`: modules are downloaded first, then the tests run in a container with no network but loopback. The job fails if the network is reachable, so it cannot pass by accident. |
+| CI lint | An unused loop variable removed from the monitoring job (`actionlint`). |
+| Documents | README (running in a container), CONTRIBUTING (the CI checks), `docs/operations/monitoring.md` (listening address, token file owner, stop grace period, version build argument). |
