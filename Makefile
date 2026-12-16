@@ -10,6 +10,8 @@
 #                          other module of the MILE organisation, such as the private Enterprise edition
 #   make extension-test  - Build and test test/extension-module from a copy outside this module's tree
 #   make license-check   - Verify linked modules match the approved permissive allowlist
+#   make container       - Build the container image (IMAGE, VERSION; needs Docker)
+#   make container-smoke - Build the image and run deploy/smoke-test.sh against it
 #   make generate        - Run SQLc code generation (Phase 2+)
 #   make ui              - Build static SvelteKit frontend bundle (Phase 4+)
 #   make clean           - Remove build artifacts in ./bin
@@ -23,6 +25,8 @@ BIN_DIR     := bin
 BINARY      := $(BIN_DIR)/mile
 ORG         := github.com/Milestones-Insights-Learning-Evidence
 MODULE      := $(ORG)/MILE
+IMAGE       ?= mile:dev
+VERSION     ?= dev
 
 # Approved permissive runtime module allowlist (see docs/governance/DEPENDENCY_LICENSES.md)
 APPROVED_MODULES := \
@@ -37,7 +41,7 @@ APPROVED_MODULES := \
 	golang.org/x/sys \
 	google.golang.org/protobuf
 
-.PHONY: all build test test-race vet staticcheck fmt-check boundary-check extension-test license-check generate ui clean
+.PHONY: all build test test-race vet staticcheck fmt-check boundary-check extension-test license-check container container-smoke generate ui clean
 
 all: fmt-check vet staticcheck boundary-check license-check test extension-test build
 
@@ -130,6 +134,12 @@ license-check:
 		echo "INFO: go-licenses not installed locally; CI runs it. Install: go install github.com/google/go-licenses@latest"; \
 	fi
 	@echo "OK: All distributed Go modules satisfy the permissive license allowlist (NFR-03)."
+
+container:
+	docker build -f deploy/Dockerfile --build-arg VERSION=$(VERSION) -t $(IMAGE) .
+
+container-smoke: container
+	bash deploy/smoke-test.sh $(IMAGE) $(VERSION)
 
 generate:
 	@if command -v $(SQLC) >/dev/null 2>&1; then \

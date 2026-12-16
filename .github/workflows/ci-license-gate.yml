@@ -138,7 +138,7 @@ jobs:
             -v "$dir/datasources.yml:/etc/grafana/provisioning/datasources/mile.yml:ro" \
             -v "$dir/dashboards:/var/lib/grafana/dashboards:ro" \
             "$GRAFANA_IMAGE"
-          for attempt in $(seq 60); do
+          for _ in $(seq 60); do
             if curl -fsS -u admin:admin http://127.0.0.1:3000/api/dashboards/uid/mile-phase1-runtime -o "$dir/loaded.json"; then
               break
             fi
@@ -157,6 +157,55 @@ jobs:
               sys.exit(f"Grafana loaded {len(loaded['panels'])} panels; the file has {len(source['panels'])}.")
           print(f"OK: Grafana loaded '{loaded['title']}' with {len(loaded['panels'])} panels.")
           EOF
+
+  # Plan section 7, Phase 1: build the image and check it as an operator would run
+  # it: health, readiness, the protected metrics, the health check, a refusal to
+  # start without a metrics token, a clean stop, and no token in the logs.
+  container:
+    name: Container Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build the image
+        run: |
+          version="ci-${GITHUB_SHA::7}"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          docker build -f deploy/Dockerfile --build-arg VERSION="$version" -t mile:ci .
+
+      - name: Run the smoke test
+        run: bash deploy/smoke-test.sh mile:ci "$VERSION"
+
+  # MILE opens no outbound connection unless an administrator configures one
+  # (docs/data-handling.md section 5). Modules are downloaded first; the tests then
+  # run in a container with no network but loopback, so any test or dependency
+  # that reaches outside fails. Phase 7 extends this to the full suite.
+  offline:
+    name: Tests With Outbound Traffic Blocked
+    runs-on: ubuntu-latest
+    env:
+      GO_IMAGE: golang:1.26.12
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download modules while the network is available
+        run: docker run --rm -v "$PWD:/src" -v gomod:/go/pkg/mod -w /src "$GO_IMAGE" go mod download
+
+      - name: Run the tests with no network
+        run: |
+          docker run --rm --network none \
+            -v "$PWD:/src" -v gomod:/go/pkg/mod -w /src \
+            -e GOPROXY=off -e GOFLAGS=-mod=readonly -e GOTOOLCHAIN=local \
+            "$GO_IMAGE" sh -c '
+              if curl -s --max-time 5 -o /dev/null https://proxy.golang.org; then
+                echo "::error::The network is reachable; this job would prove nothing."
+                exit 1
+              fi
+              echo "Outbound traffic is blocked."
+              go test -count=1 ./...
+            '
 
   # Every commit in a pull request must carry a Developer Certificate of Origin
   # sign-off from its own author (CONTRIBUTING.md §2). A sign-off is a statement

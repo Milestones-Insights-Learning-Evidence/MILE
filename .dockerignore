@@ -1,0 +1,15 @@
+# The image builds only the Go binary (deploy/Dockerfile). Keep the build context
+# small, and keep local files that are not part of a build out of it.
+.git
+.github
+.vscode
+.idea
+.claude
+bin/
+docs/
+deploy/
+test/
+**/node_modules
+secrets/
+*.env
+.env*
