@@ -99,7 +99,12 @@ make extension-test
 make build
 ```
 
-CI also checks the Prometheus configuration and alert rules with `promtool`, loads the Grafana dashboard into Grafana, and checks every commit for a DCO sign-off.
+CI also:
+
+- checks the Prometheus configuration and alert rules with `promtool`, and loads the Grafana dashboard into Grafana;
+- builds the container image and runs `deploy/smoke-test.sh` against it (locally: `make container-smoke`, which needs Docker);
+- runs the tests in a container with no network, so a test or dependency that reaches outside fails;
+- checks every commit for a DCO sign-off.
 
 ### Coding & Privacy Guidelines for Contributors
 - **No Secrets or PII in Logs/Metrics:** Never log raw passwords, session tokens, database credentials, cryptographic keys, or free-text intern evaluation notes. Never use `user_id`, `task_id`, raw URLs, or email addresses as Prometheus metric labels (`mile_*`).

@@ -30,8 +30,8 @@ The Enterprise edition is not in this repository. It is built in a private repos
 
 | Phase | Scope | Status |
 | --- | --- | --- |
-| **Phase 0** | Repository foundation, licensing boundaries, ADRs, CI, and strict config loader | Reopened: realignment with plan v4.1; gate evidence in `docs/gates/phase-0.md` |
-| **Phase 1** | HTTP runtime (`mile serve`), graceful drain, RFC 9457 errors, `/healthz`, `/readyz`, `/metrics`, Prometheus/Grafana baseline | Reopened: re-verification in CI |
+| **Phase 0** | Repository foundation, licensing boundaries, ADRs, CI, and strict config loader | Realigned with plan v4.1 and merged; owner's open items in `docs/gates/phase-0.md` |
+| **Phase 1** | HTTP runtime (`mile serve`), graceful drain, RFC 9457 errors, `/healthz`, `/readyz`, `/metrics`, Prometheus/Grafana baseline, container image | Re-verified in CI: container smoke test and tests with no network; gate evidence in `docs/gates/phase-1.md` |
 | **Phase 2** | PostgreSQL persistence: schema, database roles, append-only protection, migrations, and SQLc adapters | Designed; not yet in the repository |
 | **Phase 3** | Authentication (Argon2id, sessions, CSRF, basic OIDC), roles and permissions, and first-run setup | Planned |
 | **Phase 4** | First usable workflow slice: the board, task versioning (`409`), and reason prompts on backward moves (`428`) | Planned |
@@ -65,6 +65,19 @@ The race detector (`go test -race ./...`) needs cgo and a C compiler. CI runs it
 ```bash
 docker run --rm -v "${PWD}:/src" -v gomod:/go/pkg/mod -w /src golang:1.26 go test -race ./...
 ```
+
+### Run in a Container
+
+```bash
+docker build -f deploy/Dockerfile --build-arg VERSION=dev -t mile:dev .
+mkdir -p secrets && openssl rand -hex 32 > secrets/mile_metrics_token
+docker run --rm -p 127.0.0.1:8000:8000 \
+  -e MILE_METRICS_TOKEN_FILE=/run/secrets/mile_metrics_token \
+  -v "$PWD/secrets/mile_metrics_token:/run/secrets/mile_metrics_token:ro" \
+  mile:dev
+```
+
+The image listens on every interface of the container, so the metrics token is required; without it the container refuses to start and says how to fix it. `-p 127.0.0.1:8000:8000` keeps the port on this machine. Stop it with `docker stop -t 15` so it can finish draining. `make container-smoke` builds the image and runs the same smoke test as CI. See `docs/operations/monitoring.md` for details.
 
 ---
 

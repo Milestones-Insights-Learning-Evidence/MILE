@@ -28,10 +28,12 @@ Monitoring is a first-class Community capability (per `docs/IMPLEMENTATION_PLAN.
 
 A container that serves published traffic must bind beyond loopback, so **the token is always required there**:
 
-- Set `MILE_HTTP_ADDR=0.0.0.0:8000`. The default `127.0.0.1:8000` is reachable only from inside the container, so a published port would accept nothing.
-- Supply `MILE_METRICS_TOKEN` (or `MILE_METRICS_TOKEN_FILE`) with at least 32 non-whitespace characters, for example `openssl rand -hex 32`. Prefer the `_FILE` form with a mounted secret so the value does not appear in `docker inspect` output or shell history.
-- Without it the process exits at startup with a configuration error rather than exposing an unauthenticated `/metrics`. This is intentional, not a bug.
-- `deploy/Dockerfile` publishes port `8000` (matching the default) and ships a `HEALTHCHECK` against `/healthz`. Because `/healthz` stays `200` while the process drains, orchestrators that need drain-aware routing must probe `/readyz` instead.
+- The image sets `MILE_HTTP_ADDR=0.0.0.0:8000`. Inside a container, `127.0.0.1` is the container's own loopback, which a published port never reaches. Who can reach the port is decided by the publish option: `-p 127.0.0.1:8000:8000` for the host only.
+- Supply `MILE_METRICS_TOKEN` (or `MILE_METRICS_TOKEN_FILE`) with at least 32 non-whitespace characters, for example `openssl rand -hex 32`. Prefer the `_FILE` form with a mounted secret so the value does not appear in `docker inspect` output or shell history. The file must be readable by user `10001`, which the server runs as.
+- Without it the process exits at startup with a configuration error that names both settings and how to generate a token, rather than exposing an unauthenticated `/metrics`. This is intentional, not a bug.
+- `deploy/Dockerfile` exposes port `8000` and ships a `HEALTHCHECK` against `/healthz`. Because `/healthz` stays `200` while the process drains, orchestrators that need drain-aware routing must probe `/readyz` instead.
+- On `SIGTERM` the server drains for up to `MILE_HTTP_SHUTDOWN_TIMEOUT_SEC` (10 seconds by default). Docker kills a container 10 seconds after `SIGTERM` by default, so allow longer: `docker stop -t 15`, or `stop_grace_period: 15s` in Compose.
+- Build with `--build-arg VERSION=<version>` so `mile version` and `mile_build_info` report it. `make container-smoke` builds the image and runs `deploy/smoke-test.sh`, the check CI runs on every pull request.
 - `deploy/docker-compose.yml` publishes PostgreSQL on `127.0.0.1` only; its fixed development password must never be exposed on a routable interface.
 
 ---
