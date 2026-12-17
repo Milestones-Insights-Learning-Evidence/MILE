@@ -1,10 +1,10 @@
 # Phase 1 gate record: HTTP runtime and observability baseline (re-verification)
 
 - Plan: `docs/IMPLEMENTATION_PLAN.md` v4.1, section 7, Phase 1
-- Date: 2026-12-12
+- Date: 2026-12-12; merged 2026-12-17
 - Branch: `feat/p1-runtime-verify`, on top of `main` at `7eda456` (PR #2, Phase 0, merged)
-- Commit: to be filled in with the merge commit of this branch
-- State: **local verification complete; waiting for the CI run on the pull request**
+- Commit: `8e8aa73`, the merge of PR #3 into `main`
+- State: **passed. Every gate condition holds, and CI is green on the pull request and on `main`.**
 
 ## 1. Work items
 
@@ -48,7 +48,14 @@ actionlint                  clean
 shellcheck deploy/smoke-test.sh  clean
 ```
 
-CI run on the pull request: *to be added*.
+CI, `.github/workflows/ci-license-gate.yml`:
+
+| Run | Event | Commit | Result |
+| --- | --- | --- | --- |
+| [49878752562](https://github.com/Milestones-Insights-Learning-Evidence/MILE/actions/runs/49878752562) | Pull request #3 | `bf087a5` | All six jobs passed, including the first runs of `Container Smoke Test` and `Tests With Outbound Traffic Blocked` |
+| [49888236816](https://github.com/Milestones-Insights-Learning-Evidence/MILE/actions/runs/49888236816) | Push to `main` | `8e8aa73` | Passed; the DCO job runs on pull requests only, so it is skipped here |
+
+Required checks on `main`: the three from Phase 0, plus `Tests With Outbound Traffic Blocked` and `Container Smoke Test` once the owner adds them. `Monitoring Assets (promtool and Grafana)` stays optional: it pulls the largest image and guards files that rarely change.
 
 ## 4. Notes
 
