@@ -1,5 +1,5 @@
 # MILE (Milestones, Insight, Learning & Evidence) - Local Development & Evaluation Compose Stack
-# Implementation Target: Phase 2 (PostgreSQL 16), Phase 8 (Production Community release)
+# Implementation Target: Phase 2 (PostgreSQL 19), Phase 8 (Production Community release)
 # PostgreSQL is the only service MILE needs. Background jobs, scheduling and the
 # notification outbox run inside the mile server process on PostgreSQL (DEC25).
 #
@@ -7,6 +7,18 @@
 # stack: deploy/monitoring/prometheus.yml, deploy/monitoring/alerts.yml, and
 # deploy/monitoring/grafana-dashboard.json. Run them per
 # docs/operations/monitoring.md §4. There is no docker-compose.monitoring.yml.
+#
+# Usage (from the repository root; `make db-up`, `make migrate` and `make db-down` do the same):
+#   docker compose -f deploy/docker-compose.yml up -d --wait
+#   set -a; . deploy/dev.env; set +a
+#   go run ./cmd/mile migrate
+#   go run ./cmd/mile serve
+#   docker compose -f deploy/docker-compose.yml down -v   # deletes the development database
+#
+# On first start, deploy/postgres-init/10-mile-roles.sh runs db/roles.sql, which creates the
+# four MILE login roles and the empty `mile` database owned by mile_migrator. The schema is
+# not created here: `mile migrate` does that, as mile_migrator. deploy/dev.env holds the
+# matching connection URLs; change both files together.
 #
 # SECURITY: development only. The database is published on the loopback interface
 # only (127.0.0.1), because the credentials below are well-known fixed development
@@ -17,16 +29,44 @@
 
 services:
   postgres:
-    image: postgres:16-alpine
+    # The newest supported PostgreSQL. MILE supports 16 to 19 and CI tests each (O62):
+    # CI sets MILE_POSTGRES_IMAGE to test another version, and so can you.
+    # Pinned by digest so every developer gets the same image; update the tag and digest together,
+    # and the matching entry in the `database` job of .github/workflows/ci-license-gate.yml.
+    # deploy/smoke-test.sh reads its default PostgreSQL image from the line below.
+    image: ${MILE_POSTGRES_IMAGE:-postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8}
     restart: unless-stopped
     environment:
-      POSTGRES_USER: mile
-      POSTGRES_PASSWORD: mile_dev_password
-      POSTGRES_DB: mile
+      # Development-only, well-known values. They must match deploy/dev.env.
+      # POSTGRES_DB is left unset: the admin database is `postgres`, and db/roles.sql
+      # creates `mile` itself so that mile_migrator owns it.
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: mile_dev_postgres_password
+      # Read by deploy/postgres-init/10-mile-roles.sh on first start only.
+      MILE_DEV_MIGRATOR_PASSWORD: mile_dev_migrator_password
+      MILE_DEV_APP_PASSWORD: mile_dev_app_password
+      MILE_DEV_RETENTION_PASSWORD: mile_dev_retention_password
+      MILE_DEV_BACKUP_PASSWORD: mile_dev_backup_password
     ports:
       - "127.0.0.1:5432:5432"
+    volumes:
+      # Since PostgreSQL 18 the image keeps its data under /var/lib/postgresql/<major>/docker,
+      # so the volume is mounted at /var/lib/postgresql, not /var/lib/postgresql/data, and each
+      # major version gets its own directory in it. Images for 16 and 17 still write to
+      # /var/lib/postgresql/data, an anonymous volume that `down` does not keep.
+      - pgdata:/var/lib/postgresql
+      # Init scripts run only when the data directory is empty: after `down -v`, or on first start.
+      - ./postgres-init/10-mile-roles.sh:/docker-entrypoint-initdb.d/10-mile-roles.sh:ro
+      - ../db:/mile/db:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U mile -d mile"]
+      # TCP, not the socket: during first-start initialisation the server listens on its
+      # socket only, so this succeeds only once the roles and the `mile` database exist.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U postgres -d postgres"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 60s
+      start_interval: 1s
+
+volumes:
+  pgdata:

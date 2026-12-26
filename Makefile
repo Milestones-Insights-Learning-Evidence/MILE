@@ -11,7 +11,13 @@
 #   make extension-test  - Build and test test/extension-module from a copy outside this module's tree
 #   make license-check   - Verify linked modules match the approved permissive allowlist
 #   make container       - Build the container image (IMAGE, VERSION; needs Docker)
-#   make container-smoke - Build the image and run deploy/smoke-test.sh against it
+#   make container-smoke - Build the image and run deploy/smoke-test.sh against it (needs Docker)
+#   make db-up           - Start the development PostgreSQL (deploy/docker-compose.yml) and wait until it is healthy
+#   make db-down         - Stop it and DELETE the development database (docker compose down -v)
+#   make migrate         - Apply the embedded migrations to the development database (deploy/dev.env)
+#   make schema-test     - Run db/test/schema_test.sh inside the database container; needs a freshly
+#                          migrated, otherwise empty database: make db-down db-up migrate schema-test
+#   make test-db         - Run the database integration tests against the development database
 #   make generate        - Run SQLc code generation (Phase 2+)
 #   make ui              - Build static SvelteKit frontend bundle (Phase 4+)
 #   make clean           - Remove build artifacts in ./bin
@@ -27,6 +33,9 @@ ORG         := github.com/Milestones-Insights-Learning-Evidence
 MODULE      := $(ORG)/MILE
 IMAGE       ?= mile:dev
 VERSION     ?= dev
+COMPOSE     ?= docker compose -f deploy/docker-compose.yml
+# Development-only connection settings matching deploy/docker-compose.yml.
+DEV_ENV     := deploy/dev.env
 
 # Approved permissive runtime module allowlist (see docs/governance/DEPENDENCY_LICENSES.md)
 APPROVED_MODULES := \
@@ -34,14 +43,20 @@ APPROVED_MODULES := \
 	github.com/prometheus/client_golang \
 	github.com/beorn7/perks \
 	github.com/cespare/xxhash/v2 \
+	github.com/jackc/pgpassfile \
+	github.com/jackc/pgservicefile \
+	github.com/jackc/pgx/v5 \
+	github.com/jackc/puddle/v2 \
 	github.com/munnerz/goautoneg \
 	github.com/prometheus/client_model \
 	github.com/prometheus/common \
 	github.com/prometheus/procfs \
+	golang.org/x/sync \
 	golang.org/x/sys \
+	golang.org/x/text \
 	google.golang.org/protobuf
 
-.PHONY: all build test test-race vet staticcheck fmt-check boundary-check extension-test license-check container container-smoke generate ui clean
+.PHONY: all build test test-race vet staticcheck fmt-check boundary-check extension-test license-check container container-smoke db-up db-down migrate schema-test test-db generate ui clean
 
 all: fmt-check vet staticcheck boundary-check license-check test extension-test build
 
@@ -140,6 +155,32 @@ container:
 
 container-smoke: container
 	bash deploy/smoke-test.sh $(IMAGE) $(VERSION)
+
+# The development database: PostgreSQL on 127.0.0.1:5432 with the four MILE roles and an
+# empty `mile` database (db/roles.sql), using the development-only passwords in deploy/dev.env.
+# Set MILE_POSTGRES_IMAGE to try another supported version (16 to 19).
+db-up:
+	$(COMPOSE) up -d --wait
+
+# WARNING: -v deletes the volume, so every row in the development database is lost.
+db-down:
+	$(COMPOSE) down -v
+
+migrate:
+	@set -a; . ./$(DEV_ENV); set +a; \
+	$(GO) run ./cmd/mile migrate
+
+# The script inserts fixed test rows into `mile`, so it needs a freshly migrated, otherwise empty
+# database. It connects over the container's local socket as each role and writes to /tmp there.
+schema-test:
+	$(COMPOSE) exec -T postgres sh -c 'cd /tmp && PGADMIN=postgres bash /mile/db/test/schema_test.sh'
+
+# The integration tests create and drop their own throwaway databases through
+# MILE_TEST_DATABASE_ADMIN_URL; MILE_TEST_REQUIRE_DATABASE=1 makes them fail, not skip,
+# if the database settings are missing.
+test-db:
+	@set -a; . ./$(DEV_ENV); set +a; \
+	MILE_TEST_REQUIRE_DATABASE=1 $(GO) test -count=1 ./internal/database/...
 
 generate:
 	@if command -v $(SQLC) >/dev/null 2>&1; then \

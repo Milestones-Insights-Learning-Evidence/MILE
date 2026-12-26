@@ -141,3 +141,24 @@ The owner answered O59 to O66 (O63 on 5 December). Each took the recommended ans
 | Schema on every supported version | Migrations applied, rolled back and reapplied, and all 133 schema tests passing, on PostgreSQL 16.16, 17.12, 18.7 and 19.0 (local runs; CI follows in Phase 2). | `db/SCHEMA.md` |
 | Connection pool sizing | Deferred to Phase 8, when every user of a connection is known. Phase 2 builds the pool with a configurable maximum and a provisional default, and exports its metrics. | Plan, Phases 2 and 8 |
 | Development database | `deploy/docker-compose.yml` moves from `postgres:16-alpine` to PostgreSQL 19.0 on Alpine 3.25, pinned by digest. | Compose file |
+
+---
+
+## Phase 2, first part: the database layer - 2026-12-23
+
+On `feat/p2-persistence`. Plan v4.1 Phase 2; `db/SCHEMA.md`; threat model draft in `docs/threat-model.md`.
+
+| Change | Detail |
+| --- | --- |
+| Migrations in the repository | **Breaking for anyone who ran the old loop.** The seven migrations live in `internal/database/migrations/`, under `internal/` so they are not exported (ADR-06). Only the `.up.sql` files are embedded. Migration 0001 adds `schema_migrations`, the migration history (in the data inventory, append-only by trigger, readable by the runtime and backup roles). `docs/SCHEMA.md` is removed; `db/SCHEMA.md` is the one copy. |
+| `mile migrate` | Reads only `MILE_DATABASE_MIGRATOR_URL` (or `_FILE`). Refuses a superuser and any role that does not own the database. Holds a PostgreSQL advisory lock, applies each pending migration in its own transaction with its history row and SHA-256, and refuses a changed file or a database newer than the binary. Logs `schema up to date` with the version and the count applied. |
+| `mile serve` needs a database | **Breaking:** `MILE_DATABASE_URL` (or `_FILE`) is required, connecting as `mile_app`; Unix-socket URLs (`?host=`) are accepted. `MILE_DATABASE_MAX_CONNS`, 2 to 100, defaults to 10 (provisional; sized in Phase 8). Before listening, serve asks PostgreSQL who it is connected as and refuses a superuser, an owner of the database or of any table, a member of `mile_retention` or `mile_backup`, a role outside `mile_runtime`, or a schema that does not match its build. |
+| Readiness | `/readyz` pings the database with a 2-second limit: `200` with `"scope":"database"`, or `503` with the cause in the log only. `/healthz` is unchanged. |
+| Transactions | `InTx` retries a deadlock (`40P01`) or serialization failure (`40001`) up to five attempts with jittered backoff, and always releases the connection, a panic included. |
+| Metrics | `mile_db_pool_*` (size, connections by state, borrows, waits, wait time, abandoned borrows, connections opened and closed) and `mile_db_transaction_retries_total{reason}`. |
+| Development database | `deploy/docker-compose.yml` creates the four roles from `db/roles.sql` on first start (`deploy/postgres-init/`), with development-only passwords matching `deploy/dev.env`. `make db-up`, `db-down`, `migrate`, `schema-test`, `test-db`. |
+| CI | `verify` runs against a migrated database, with the integration tests required. New jobs `Database Schema on PostgreSQL 16`, `17`, `18`, `19`: migrate twice, the 133 schema tests, the Go database tests. The container smoke test gets a real database: migrate, refusal as the migrator role, readiness while the database is paused, no password in any log. |
+| Tests | Go database tests against a real PostgreSQL: migrate, rerun, rollback and reapply, two runs at once, refused roles, a newer database, the start-up role check, a real deadlock retried, pool metrics. They skip without `MILE_TEST_DATABASE_ADMIN_URL` unless `MILE_TEST_REQUIRE_DATABASE=1`. |
+| Dependencies | `github.com/jackc/pgx/v5` v5.13.0 (MIT) and its modules `pgpassfile`, `pgservicefile`, `puddle/v2` (MIT), `golang.org/x/sync`, `golang.org/x/text` (BSD-3-Clause), added to `DEPENDENCY_LICENSES.md` and the allowlist. |
+| Documents | README, CONTRIBUTING, `docs/operations/monitoring.md`, `SECURITY.md`, `db/SCHEMA.md`, ADR-01, the data inventory in `docs/data-handling.md`, and the plan's Phase 2 status. New: `docs/threat-model.md`. |
+| Decided, not built | TM-1 (26 December): production will require `sslmode=verify-full` to the database, except on the same machine or when the administrator explicitly accepts the risk. |

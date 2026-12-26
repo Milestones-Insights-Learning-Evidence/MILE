@@ -1,27 +1,55 @@
 #!/usr/bin/env bash
-# Container smoke test (plan §7, Phase 1): start the image, check /healthz, /readyz
-# and the protected /metrics, check the HEALTHCHECK, then stop it and expect a clean,
-# drained shutdown. Also checks that the image refuses to start without a metrics
-# token, and that the token never appears in the logs.
+# Container smoke test (plan §7, Phases 1 and 2). Runs the image the way an operator would:
+#
+#   1. `version` prints the expected version.
+#   2. On a private Docker network, start PostgreSQL and run db/roles.sql in it with random role
+#      passwords, as the admin of a fresh server would.
+#   3. `migrate` (as mile_migrator, its URL mounted as a _FILE secret) logs "schema up to date"
+#      and applies every migration; a second run applies none.
+#   4. `serve` refuses to start without a metrics token, and refuses to start as mile_migrator.
+#   5. `serve` as mile_app: /healthz, /readyz (scope "database"), the protected /metrics with
+#      its database pool series, and the HEALTHCHECK. While PostgreSQL is paused /readyz turns
+#      503, and after it resumes 200 again.
+#   6. SIGTERM gives a clean, drained shutdown.
+#   7. No role password and no metrics token appears in any container's log.
 #
 # Usage: deploy/smoke-test.sh IMAGE [EXPECTED_VERSION]
 #   docker build -f deploy/Dockerfile --build-arg VERSION=smoke -t mile:smoke .
 #   deploy/smoke-test.sh mile:smoke smoke
+#
+# Needs Docker, curl and a checkout of this repository (it reads db/roles.sql and the default
+# PostgreSQL image from deploy/docker-compose.yml). Set MILE_POSTGRES_IMAGE to test against
+# another PostgreSQL image. Everything it creates is named mile-smoke-<pid> and removed on exit.
 set -euo pipefail
 
 # Git Bash on Windows rewrites arguments that look like paths, which breaks the
-# volume mount below; this has no effect on Linux.
+# volume mounts below; this has no effect on Linux.
 export MSYS_NO_PATHCONV=1
 
 image="${1:?usage: deploy/smoke-test.sh IMAGE [EXPECTED_VERSION]}"
 expected_version="${2:-}"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 name="mile-smoke-$$"
+db="$name-db"
+net="$name-net"
 secrets="$(mktemp -d)"
-token="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+
+rand_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
+token="$(rand_hex 32)"
+admin_password="$(rand_hex 16)"
+migrator_password="$(rand_hex 16)"
+app_password="$(rand_hex 16)"
+retention_password="$(rand_hex 16)"
+backup_password="$(rand_hex 16)"
+
+# Every container this script starts, so that cleanup and the final log check cover them all.
+containers=("$db" "$name-migrate" "$name-migrate-again" "$name-notoken" "$name-migrator-role" "$name")
 
 cleanup() {
-  docker rm -f "$name" "$name-notoken" >/dev/null 2>&1 || true
-  rm -f "$secrets/metrics_token"
+  docker unpause "$db" >/dev/null 2>&1 || true
+  docker rm -f -v "${containers[@]}" >/dev/null 2>&1 || true # -v: the database's anonymous volume
+  docker network rm "$net" >/dev/null 2>&1 || true
+  rm -f "$secrets/metrics_token" "$secrets/app_url" "$secrets/migrator_url"
   rmdir "$secrets" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -41,6 +69,45 @@ status() { # status PATH [CURL_ARGS...] prints the HTTP status code
   curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$@" "http://127.0.0.1:$port$path" || true
 }
 
+wait_status() { # wait_status PATH CODE SECONDS: polls until PATH answers CODE; fails after SECONDS
+  local path="$1" want="$2" deadline=$((SECONDS + $3)) got=""
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    got="$(status "$path")"
+    [ "$got" = "$want" ] && return 0
+    sleep 1
+  done
+  fail "$path did not answer $want within $3 s (last: $got)"
+}
+
+secret_file() { # secret_file NAME VALUE: writes a secret file and prints a path Docker can mount
+  local file="$secrets/$1"
+  printf '%s' "$2" >"$file"
+  chmod 0644 "$file" # readable by the image's user, 10001
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -m "$file" # Git Bash: a path Docker Desktop understands
+  else
+    printf '%s' "$file"
+  fi
+}
+
+expect_refusal() { # expect_refusal CONTAINER WANTED_TEXT...: the detached container must exit non-zero, saying each text
+  local c="$1" log
+  shift
+  for _ in $(seq 30); do
+    [ "$(docker inspect -f '{{.State.Running}}' "$c")" = false ] && break
+    sleep 1
+  done
+  [ "$(docker inspect -f '{{.State.Running}}' "$c")" = false ] || fail "$c is still running; it should have refused to start"
+  [ "$(docker inspect -f '{{.State.ExitCode}}' "$c")" != 0 ] || fail "$c exited with code 0; it should have refused to start"
+  log="$(docker logs "$c" 2>&1)"
+  for want in "$@"; do
+    case "$log" in
+      *"$want"*) ;;
+      *) fail "the start-up error of $c does not mention '$want': $log" ;;
+    esac
+  done
+}
+
 echo "== version"
 out="$(docker run --rm "$image" version)"
 echo "$out"
@@ -51,57 +118,107 @@ if [ -n "$expected_version" ]; then
   esac
 fi
 
-echo "== without a metrics token the image refuses to start and says how to fix it"
-docker run -d --name "$name-notoken" "$image" >/dev/null
-for _ in $(seq 15); do
-  [ "$(docker inspect -f '{{.State.Running}}' "$name-notoken")" = false ] && break
+echo "== PostgreSQL with the MILE roles"
+pg_image="${MILE_POSTGRES_IMAGE:-}"
+if [ -z "$pg_image" ]; then
+  # The default in `image: ${MILE_POSTGRES_IMAGE:-...}`; the ${ is literal text in that file.
+  # shellcheck disable=SC2016
+  pg_image="$(sed -n 's/^[[:space:]]*image:[[:space:]]*\${MILE_POSTGRES_IMAGE:-\([^}]*\)}[[:space:]]*$/\1/p' "$root/deploy/docker-compose.yml")"
+fi
+[ -n "$pg_image" ] || fail "no PostgreSQL image: set MILE_POSTGRES_IMAGE, or keep the default in deploy/docker-compose.yml"
+echo "$pg_image"
+docker network create "$net" >/dev/null
+docker run -d --name "$db" --network "$net" -e POSTGRES_PASSWORD="$admin_password" "$pg_image" >/dev/null
+# TCP, not the socket: during its first-start initialisation the server listens on its socket only.
+for _ in $(seq 60); do
+  docker exec "$db" pg_isready -q -h 127.0.0.1 -U postgres && break
   sleep 1
 done
-[ "$(docker inspect -f '{{.State.Running}}' "$name-notoken")" = false ] ||
-  fail "the container started without a metrics token"
-[ "$(docker inspect -f '{{.State.ExitCode}}' "$name-notoken")" != 0 ] ||
-  fail "the container exited with code 0 without a metrics token"
-log="$(docker logs "$name-notoken" 2>&1)"
-for want in MILE_METRICS_TOKEN_FILE "openssl rand -hex 32"; do
-  case "$log" in
+docker exec "$db" pg_isready -q -h 127.0.0.1 -U postgres || fail "PostgreSQL did not become ready within 60 s"
+docker exec -i "$db" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres \
+  -v migrator_password="$migrator_password" -v app_password="$app_password" \
+  -v retention_password="$retention_password" -v backup_password="$backup_password" \
+  -f - <"$root/db/roles.sql" || fail "db/roles.sql failed"
+echo "roles and the empty mile database created, with random passwords"
+
+app_url_file="$(secret_file app_url "postgres://mile_app:$app_password@$db:5432/mile?sslmode=disable")"
+migrator_url_file="$(secret_file migrator_url "postgres://mile_migrator:$migrator_password@$db:5432/mile?sslmode=disable")"
+token_file="$(secret_file metrics_token "$token")"
+
+echo "== migrate, then migrate again"
+migrations="$(find "$root/internal/database/migrations" -name '*.up.sql' | wc -l | tr -d ' ')"
+migrate() { # migrate CONTAINER: runs `migrate` as mile_migrator and prints its log
+  docker run --name "$1" --network "$net" \
+    -e MILE_DATABASE_MIGRATOR_URL_FILE=/run/secrets/migrator_url \
+    -v "$migrator_url_file:/run/secrets/migrator_url:ro" \
+    "$image" migrate 2>&1
+}
+out="$(migrate "$name-migrate")" || fail "migrate failed: $out"
+echo "$out"
+for want in '"msg":"schema up to date"' "\"version\":$migrations" "\"applied\":$migrations"; do
+  case "$out" in
     *"$want"*) ;;
-    *) fail "the start-up error does not mention '$want': $log" ;;
+    *) fail "the first migrate did not log $want" ;;
   esac
 done
+out="$(migrate "$name-migrate-again")" || fail "the second migrate failed: $out"
+echo "$out"
+for want in '"msg":"schema up to date"' "\"version\":$migrations" '"applied":0'; do
+  case "$out" in
+    *"$want"*) ;;
+    *) fail "the second migrate did not log $want" ;;
+  esac
+done
+echo "applied $migrations migrations, then none"
+
+echo "== without a metrics token the image refuses to start and says how to fix it"
+docker run -d --name "$name-notoken" --network "$net" \
+  -e MILE_DATABASE_URL_FILE=/run/secrets/app_url \
+  -v "$app_url_file:/run/secrets/app_url:ro" \
+  "$image" >/dev/null
+expect_refusal "$name-notoken" MILE_METRICS_TOKEN_FILE "openssl rand -hex 32"
 echo "refused, with a clear error"
 
-echo "== start with a token file"
-printf '%s' "$token" >"$secrets/metrics_token"
-chmod 0644 "$secrets/metrics_token" # readable by the image's user, 10001
-token_file="$secrets/metrics_token"
-if command -v cygpath >/dev/null 2>&1; then
-  token_file="$(cygpath -m "$token_file")" # Git Bash: a path Docker Desktop understands
-fi
-docker run -d --name "$name" \
+echo "== as the migrator role, serve refuses to start"
+docker run -d --name "$name-migrator-role" --network "$net" \
+  -e MILE_DATABASE_URL_FILE=/run/secrets/app_url \
+  -e MILE_METRICS_TOKEN_FILE=/run/secrets/metrics_token \
+  -v "$migrator_url_file:/run/secrets/app_url:ro" \
+  -v "$token_file:/run/secrets/metrics_token:ro" \
+  "$image" >/dev/null
+# The log is JSON, so the quotes around the role name are escaped in it.
+expect_refusal "$name-migrator-role" 'connects as \"mile_migrator\"'
+echo "refused, naming the role"
+
+echo "== serve as the application role"
+docker run -d --name "$name" --network "$net" \
   -p 127.0.0.1::8000 \
   --health-interval=2s --health-start-period=2s \
+  -e MILE_DATABASE_URL_FILE=/run/secrets/app_url \
   -e MILE_METRICS_TOKEN_FILE=/run/secrets/metrics_token \
+  -v "$app_url_file:/run/secrets/app_url:ro" \
   -v "$token_file:/run/secrets/metrics_token:ro" \
   "$image" >/dev/null
 port="$(docker port "$name" 8000/tcp | head -n 1 | sed 's/.*://')"
 [ -n "$port" ] || fail "no published port"
-
-for _ in $(seq 30); do
-  [ "$(status /readyz)" = 200 ] && break
-  sleep 1
-done
-[ "$(status /readyz)" = 200 ] || fail "/readyz did not answer 200 within 30 s"
+wait_status /readyz 200 30
 
 echo "== endpoints"
 [ "$(status /healthz)" = 200 ] || fail "/healthz is not 200"
 [ "$(status /readyz)" = 200 ] || fail "/readyz is not 200"
+ready="$(curl -s --max-time 5 "http://127.0.0.1:$port/readyz")"
+case "$ready" in
+  *'"scope":"database"'*) ;;
+  *) fail "/readyz does not report scope database: $ready" ;;
+esac
 [ "$(status /metrics)" = 401 ] || fail "/metrics without the token is not 401"
 [ "$(status /metrics -H "Authorization: Bearer wrong-token-of-sufficient-length-000000")" = 401 ] ||
   fail "/metrics with a wrong token is not 401"
 [ "$(status /metrics -H "Authorization: Bearer $token")" = 200 ] || fail "/metrics with the token is not 200"
 metrics="$(curl -s --max-time 5 -H "Authorization: Bearer $token" "http://127.0.0.1:$port/metrics")"
 grep -q '^mile_build_info{' <<<"$metrics" || fail "/metrics has no mile_build_info series"
-echo "healthz 200, readyz 200, metrics 401 without and 200 with the token"
+grep -q '^mile_db_pool_' <<<"$metrics" || fail "/metrics has no mile_db_pool_* series"
+echo "healthz 200, readyz 200 (database), metrics 401 without and 200 with the token"
 
 echo "== container health check"
 for _ in $(seq 20); do
@@ -111,6 +228,14 @@ done
 health="$(docker inspect -f '{{.State.Health.Status}}' "$name")"
 [ "$health" = healthy ] || fail "the HEALTHCHECK reports '$health'"
 echo "healthy"
+
+echo "== readiness follows the database"
+docker pause "$db" >/dev/null
+wait_status /readyz 503 15
+[ "$(status /healthz)" = 200 ] || fail "/healthz is not 200 while the database is paused"
+docker unpause "$db" >/dev/null
+wait_status /readyz 200 30
+echo "503 while PostgreSQL was paused, 200 after it resumed; healthz stayed 200"
 
 echo "== graceful stop"
 docker stop -t 15 "$name" >/dev/null
@@ -123,10 +248,16 @@ case "$logs" in
 esac
 echo "stopped cleanly, exit code 0"
 
-echo "== the token is absent from the logs"
-case "$logs" in
-  *"$token"*) fail "the metrics token appears in the container log" ;;
-esac
-echo "absent"
+echo "== no secret appears in any container log"
+all_logs=""
+for c in "${containers[@]}"; do
+  all_logs+="$(docker logs "$c" 2>&1 || true)"$'\n'
+done
+for secret in "$token" "$admin_password" "$migrator_password" "$app_password" "$retention_password" "$backup_password"; do
+  case "$all_logs" in
+    *"$secret"*) fail "a secret appears in a container log (check the logs of ${containers[*]})" ;;
+  esac
+done
+echo "absent: the metrics token and all five database passwords"
 
 echo "OK: container smoke test passed for $image"
