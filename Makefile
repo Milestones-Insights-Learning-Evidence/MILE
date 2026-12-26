@@ -15,16 +15,15 @@
 #   make db-up           - Start the development PostgreSQL (deploy/docker-compose.yml) and wait until it is healthy
 #   make db-down         - Stop it and DELETE the development database (docker compose down -v)
 #   make migrate         - Apply the embedded migrations to the development database (deploy/dev.env)
-#   make schema-test     - Run db/test/schema_test.sh inside the database container; needs a freshly
-#                          migrated, otherwise empty database: make db-down db-up migrate schema-test
-#   make test-db         - Run the database integration tests against the development database
-#   make generate        - Run SQLc code generation (Phase 2+)
+#   make test-db         - Run the database integration tests, schema rules included, against the
+#                          development database server
+#   make generate        - Generate internal/db/ from db/query/ with sqlc (needs Docker)
+#   make generate-check  - Verify that internal/db/ matches db/query/ and the migrations (needs Docker)
 #   make ui              - Build static SvelteKit frontend bundle (Phase 4+)
 #   make clean           - Remove build artifacts in ./bin
 
 GO          ?= go
 GOFMT       ?= gofmt
-SQLC        ?= sqlc
 GO_LICENSES ?= go-licenses
 STATICCHECK ?= staticcheck
 BIN_DIR     := bin
@@ -34,6 +33,9 @@ MODULE      := $(ORG)/MILE
 IMAGE       ?= mile:dev
 VERSION     ?= dev
 COMPOSE     ?= docker compose -f deploy/docker-compose.yml
+# sqlc runs from its pinned image, with no network, so everyone generates the same code.
+SQLC        ?= docker run --rm --network none --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/src" -w /src \
+	sqlc/sqlc:1.32.0@sha256:49581261b60f244c19f4f60396036fa3f488b6c859ef3a1c07015fe4f1b08ca0
 # Development-only connection settings matching deploy/docker-compose.yml.
 DEV_ENV     := deploy/dev.env
 
@@ -56,7 +58,7 @@ APPROVED_MODULES := \
 	golang.org/x/text \
 	google.golang.org/protobuf
 
-.PHONY: all build test test-race vet staticcheck fmt-check boundary-check extension-test license-check container container-smoke db-up db-down migrate schema-test test-db generate ui clean
+.PHONY: all build test test-race vet staticcheck fmt-check boundary-check extension-test license-check container container-smoke db-up db-down migrate test-db generate generate-check ui clean
 
 all: fmt-check vet staticcheck boundary-check license-check test extension-test build
 
@@ -170,24 +172,21 @@ migrate:
 	@set -a; . ./$(DEV_ENV); set +a; \
 	$(GO) run ./cmd/mile migrate
 
-# The script inserts fixed test rows into `mile`, so it needs a freshly migrated, otherwise empty
-# database. It connects over the container's local socket as each role and writes to /tmp there.
-schema-test:
-	$(COMPOSE) exec -T postgres sh -c 'cd /tmp && PGADMIN=postgres bash /mile/db/test/schema_test.sh'
-
 # The integration tests create and drop their own throwaway databases through
 # MILE_TEST_DATABASE_ADMIN_URL; MILE_TEST_REQUIRE_DATABASE=1 makes them fail, not skip,
-# if the database settings are missing.
+# if the database settings are missing. MILE_TEST_PG_EXEC runs pg_dump and pg_restore inside the
+# database container, where their version matches the server's.
 test-db:
 	@set -a; . ./$(DEV_ENV); set +a; \
-	MILE_TEST_REQUIRE_DATABASE=1 $(GO) test -count=1 ./internal/database/...
+	MILE_TEST_REQUIRE_DATABASE=1 MILE_TEST_PG_EXEC="docker exec -i $$($(COMPOSE) ps -q postgres)" \
+	$(GO) test -count=1 ./internal/database/...
 
 generate:
-	@if command -v $(SQLC) >/dev/null 2>&1; then \
-		$(SQLC) generate; \
-	else \
-		echo "INFO: sqlc not installed; skipping code generation (configured in Phase 2)."; \
-	fi
+	$(SQLC) generate
+
+generate-check:
+	@$(SQLC) diff || { echo "ERROR: internal/db/ does not match db/query/. Run: make generate"; exit 1; }
+	@echo "OK: internal/db/ matches the queries and the migrations."
 
 ui:
 	@if [ -d "ui/node_modules" ]; then \

@@ -136,6 +136,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, options O
 // openDatabase connects as the application role and refuses to continue unless
 // the connection really is that role and the schema matches this build.
 func openDatabase(ctx context.Context, cfg config.Config, logger *slog.Logger) (*database.DB, error) {
+	if err := checkDatabaseTLS(cfg.Env, "MILE_DATABASE_URL", cfg.DatabaseURL, cfg.DatabaseAllowInsecure, logger); err != nil {
+		return nil, err
+	}
 	startCtx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
 	db, err := database.Open(startCtx, cfg.DatabaseURL, database.PoolOptions{MaxConns: cfg.DatabaseMaxConns})
@@ -157,6 +160,25 @@ func openDatabase(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	return db, nil
 }
 
+// checkDatabaseTLS refuses, in production, a database connection that does not
+// verify the server's identity, before any password is sent. The administrator
+// can accept the risk with MILE_DATABASE_ALLOW_INSECURE; each start then logs it.
+func checkDatabaseTLS(env, setting, url string, allowInsecure bool, logger *slog.Logger) error {
+	if env != "production" {
+		return nil
+	}
+	err := database.CheckVerifiedTLS(url)
+	if err == nil {
+		return nil
+	}
+	if allowInsecure {
+		logger.Warn("database server not verified; accepted by MILE_DATABASE_ALLOW_INSECURE=true", "setting", setting, "reason", err.Error())
+		return nil
+	}
+	return fmt.Errorf("%s: %w; in production, use sslmode=verify-full, with sslrootcert naming your certificate authority's file, "+
+		"or accept the risk with MILE_DATABASE_ALLOW_INSECURE=true", setting, err)
+}
+
 // migrate applies pending schema migrations as the owner role. It reads only
 // its own settings, so the server's HTTP settings cannot stop it.
 func migrate(ctx context.Context, stderr io.Writer) error {
@@ -165,6 +187,9 @@ func migrate(ctx context.Context, stderr io.Writer) error {
 		return fmt.Errorf("configuration: %w", err)
 	}
 	logger := observability.NewLogger(stderr, cfg.LogLevel)
+	if err := checkDatabaseTLS(cfg.Env, "MILE_DATABASE_MIGRATOR_URL", cfg.DatabaseURL, cfg.DatabaseAllowInsecure, logger); err != nil {
+		return err
+	}
 	connectCtx, cancel := context.WithTimeout(ctx, startupTimeout)
 	conn, err := database.Connect(connectCtx, cfg.DatabaseURL)
 	cancel()

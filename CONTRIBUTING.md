@@ -17,7 +17,8 @@ This repository is the whole Community edition, and every file in it is MIT-lice
 | `extension/` | Community (MIT) | Exported bridge for editions built in other repositories. Part of the public API: see §4. |
 | `internal/` | Community (MIT) | Today: `config`, `api`, `observability`, `database`. Planned (plan §6.1): `auth`, `workflow`, `reason`, `hr`, `jobs`, `notify`, `retention`, `backup`, `realtime`. |
 | `internal/database/` | Community (MIT) | PostgreSQL connection pool, the start-up checks of the role and schema version, the migration runner behind `mile migrate`, and transactions with retry. The SQL migrations live in `internal/database/migrations/` and are embedded in the binary with Go's `embed` (no Goose). |
-| `db/` | Community (MIT) | `SCHEMA.md` (the schema description), `roles.sql` (the database roles, run once by an administrator) and `test/schema_test.sh` (schema tests run as the real roles). SQLc query files will live in `db/query/` when the first queries are written; there are none yet. |
+| `db/` | Community (MIT) | `SCHEMA.md` (the schema description), `roles.sql` (the database roles, run once by an administrator) and `query/` (SQL queries). |
+| `internal/db/` | Community (MIT) | Go generated from `db/query/` by sqlc. Never edit it: change the query and run `make generate`. |
 | `ui/` | Community (MIT) | SvelteKit static frontend (`mile-ui`) embedded into the Go binary. |
 | `docs/`, `deploy/` | Community (MIT) | Architecture Decision Records (`docs/adr/`), governance docs (`docs/governance/`), operations runbooks (`docs/operations/`), and container/monitoring manifests. `IMS-GOV-01` §1 additionally calls for `CC-BY-4.0` on documentation prose, but no `CC-BY-4.0` notice exists in the repository yet, so everything here is MIT today (tracked in `docs/governance/LICENSING_BOUNDARIES.md` §5). |
 | `test/extension-module/` | Community (MIT) | A separate Go module that CI builds from outside this repository (`make extension-test`). |
@@ -54,7 +55,8 @@ There is no Contributor License Agreement. Contributions stay under the MIT Lice
 - **Formatting & Static Analysis:** `gofmt` (standard library), `go vet`, `staticcheck`, and `govulncheck`. Run `make vet` and `make staticcheck`.
 - **Database (Phase 2+):** PostgreSQL 16, 17, 18 or 19, each tested in CI. PostgreSQL is the only service MILE depends on: background jobs, scheduling and the notification outbox also run on it (Phase 5).
 - **Development database:** `make db-up` starts PostgreSQL from `deploy/docker-compose.yml` on `127.0.0.1:5432` (needs Docker with Compose v2). On first start it runs `db/roles.sql`, so the four MILE roles and an empty `mile` database exist; `make migrate` then applies the migrations. `deploy/dev.env` holds the matching connection URLs, with fixed development-only passwords that must never be used anywhere else; load it with `set -a; . deploy/dev.env; set +a` before `go run ./cmd/mile serve`. `make db-down` stops PostgreSQL and **deletes** the development database. Set `MILE_POSTGRES_IMAGE` before `make db-up` to try another supported version; the pinned images are listed in the `database` job of `.github/workflows/ci-license-gate.yml`.
-- **Database tests:** the integration tests in `internal/database` skip unless `MILE_TEST_DATABASE_ADMIN_URL` (a superuser URL to the `postgres` database) is set; they create and drop their own throwaway databases. `make test-db` runs them against the development database with `MILE_TEST_REQUIRE_DATABASE=1`, which turns a missing database into a failure instead of a skip. `make schema-test` runs `db/test/schema_test.sh` inside the database container as each real role; it inserts fixed rows, so it needs a freshly migrated database: `make db-down db-up migrate schema-test`.
+- **Database tests:** the integration tests in `internal/database` skip unless `MILE_TEST_DATABASE_ADMIN_URL` (a superuser URL to the `postgres` database) is set; they create and drop their own throwaway databases. `make test-db` runs them against the development database with `MILE_TEST_REQUIRE_DATABASE=1`, which turns a missing database into a failure instead of a skip. `TestSchema` checks the rules in `db/SCHEMA.md` as each real role; add a step there for every rule you add to the schema. Its backup steps need a `pg_dump` at least as new as the server, so `make test-db` sets `MILE_TEST_PG_EXEC` to run it inside the database container.
+- **Queries:** write SQL in `db/query/`, run `make generate` (needs Docker; sqlc runs from a pinned image), and commit the result. Change a task only inside `InBoardTx`, which takes the locks in the order `db/SCHEMA.md` requires.
 - **Running tests on Windows:** Windows Smart App Control blocks the unsigned binaries that `go test` and `go install` build, including `gopls`. Either turn it off, or run the suite in a Linux container, which also matches CI. The race detector also needs cgo and a C compiler, so on Windows it is easiest in the container: `docker run --rm -v "${PWD}:/src" -v gomod:/go/pkg/mod -w /src golang:1.26 go test -race ./...`
 - **Third-Party Dependency Policy (`NFR-03`):**
   - Distributed runtime dependencies must use approved permissive licenses (`MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `Apache-2.0`, `ISC`, `PostgreSQL`).
@@ -101,17 +103,18 @@ make extension-test
 # 7. Build the binary (./bin/mile)
 make build
 
-# 8. If you changed the schema, roles or database code (needs Docker)
-make db-down db-up migrate schema-test
-make test-db
+# 8. If you changed the schema, roles, queries or database code (needs Docker)
+make generate-check
+make db-up test-db
 ```
 
 CI also:
 
 - runs the race tests and the extension test against the development database, migrated with `mile migrate`, with `MILE_TEST_REQUIRE_DATABASE=1`, so the database integration tests cannot silently skip;
-- runs four `Database Schema on PostgreSQL NN` jobs, for PostgreSQL 16, 17, 18 and 19, each pinned by digest: each applies the migrations, checks that a second `mile migrate` applies nothing, runs `db/test/schema_test.sh`, and runs the database integration tests;
+- runs four `Database Schema on PostgreSQL NN` jobs, for PostgreSQL 16, 17, 18 and 19, each pinned by digest: each applies the migrations, checks that a second `mile migrate` applies nothing, and runs the database integration tests, schema rules included;
+- checks that `internal/db/` matches `db/query/` (`make generate-check`);
 - checks the Prometheus configuration and alert rules with `promtool`, and loads the Grafana dashboard into Grafana;
-- builds the container image and runs `deploy/smoke-test.sh` against it (locally: `make container-smoke`, which needs Docker). The script starts its own PostgreSQL with random role passwords, runs `migrate` and `serve` from the image, checks that `serve` refuses the migrator role, that `/readyz` turns `503` while the database is paused and `200` after, and that no password or token reaches a log;
+- builds the container image and runs `deploy/smoke-test.sh` against it (locally: `make container-smoke`, which needs Docker). The script starts its own PostgreSQL with random role passwords and a TLS certificate, runs `migrate` and `serve` from the image in production mode, checks that a server that cannot be verified is refused, that `serve` refuses the migrator role, that `/readyz` turns `503` while the database is paused and `200` after, and that no password or token reaches a log;
 - runs the tests in a container with no network, so a test or dependency that reaches outside fails; there is no database there, so the database integration tests skip;
 - checks every commit for a DCO sign-off.
 

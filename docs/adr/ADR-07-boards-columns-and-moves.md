@@ -110,7 +110,7 @@ O63 is answered (5 December 2026): the mover can undo a forward or a backward mo
 
 ## Consequences
 
-The Phase 2 schema enforces these rules in the database, not only in the application. `db/SCHEMA.md` lists each rule with the mechanism that enforces it, and `db/test/schema_test.sh` holds a test for each.
+The Phase 2 schema enforces these rules in the database, not only in the application. `db/SCHEMA.md` lists each rule with the mechanism that enforces it, and `internal/database/schema_test.go` tests them.
 
 The database knows who a task's own intern is, but it does not know roles until Phase 3. Rules of the form "a mentor of that intern" or "a department administrator after 5 working days" stay in the application and the permissions matrix.
 

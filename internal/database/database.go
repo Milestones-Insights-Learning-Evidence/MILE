@@ -23,6 +23,29 @@ type PoolOptions struct {
 	MaxConns int32
 }
 
+// serverLimits bound what one connection of the server can hold up, so a stuck
+// query or a forgotten transaction cannot take the whole pool with it
+// (docs/threat-model.md, TM-2). PostgreSQL enforces them. They are starting
+// values, reviewed with the pool size in Phase 8.
+//
+// An administrator can set another value in MILE_DATABASE_URL, for example
+// ?statement_timeout=60s. `mile migrate` does not use them: a migration may
+// rightly take longer.
+var serverLimits = map[string]string{
+	"statement_timeout":                   "30s",
+	"lock_timeout":                        "5s",
+	"idle_in_transaction_session_timeout": "60s",
+}
+
+// setDefaults adds the parameters the URL does not already set.
+func setDefaults(params, defaults map[string]string) {
+	for name, value := range defaults {
+		if params[name] == "" {
+			params[name] = value
+		}
+	}
+}
+
 // DB is the application role's connection pool.
 type DB struct {
 	pool    *pgxpool.Pool
@@ -35,16 +58,14 @@ type DB struct {
 func Open(ctx context.Context, url string, options PoolOptions) (*DB, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
-		// The configuration already validated the URL; never repeat it, it holds a password.
-		return nil, errors.New("the database URL could not be parsed")
+		return nil, urlError(url)
 	}
 	cfg.MaxConns = options.MaxConns
 	cfg.MaxConnLifetime = time.Hour             // pick up failovers and rotated passwords
 	cfg.MaxConnLifetimeJitter = 5 * time.Minute // without replacing every connection at once
 	cfg.MaxConnIdleTime = 30 * time.Minute
-	if cfg.ConnConfig.RuntimeParams["application_name"] == "" {
-		cfg.ConnConfig.RuntimeParams["application_name"] = "mile"
-	}
+	setDefaults(cfg.ConnConfig.RuntimeParams, map[string]string{"application_name": "mile"})
+	setDefaults(cfg.ConnConfig.RuntimeParams, serverLimits)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create the database pool: %w", err)
@@ -150,15 +171,13 @@ func CheckRuntimeRole(r RoleInfo) error {
 }
 
 // Connect opens a single connection, for commands that need no pool, such as
-// migrate.
+// migrate. It sets no time limits.
 func Connect(ctx context.Context, url string) (*pgx.Conn, error) {
 	cfg, err := pgx.ParseConfig(url)
 	if err != nil {
-		return nil, errors.New("the database URL could not be parsed")
+		return nil, urlError(url)
 	}
-	if cfg.RuntimeParams["application_name"] == "" {
-		cfg.RuntimeParams["application_name"] = "mile"
-	}
+	setDefaults(cfg.RuntimeParams, map[string]string{"application_name": "mile"})
 	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect to the database: %w", err)

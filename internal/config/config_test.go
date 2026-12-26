@@ -124,6 +124,7 @@ func TestInvalidExplicitConfiguration(t *testing.T) {
 		{"database URL without host", map[string]string{"MILE_DATABASE_URL": "postgres:///mile"}, "MILE_DATABASE_URL must be"},
 		{"pool too small", map[string]string{"MILE_DATABASE_MAX_CONNS": "1"}, "MILE_DATABASE_MAX_CONNS"},
 		{"pool too large", map[string]string{"MILE_DATABASE_MAX_CONNS": "101"}, "MILE_DATABASE_MAX_CONNS"},
+		{"insecure setting misspelt", map[string]string{"MILE_DATABASE_ALLOW_INSECURE": "yes"}, "MILE_DATABASE_ALLOW_INSECURE"},
 		{"pool not a number", map[string]string{"MILE_DATABASE_MAX_CONNS": "ten"}, "MILE_DATABASE_MAX_CONNS"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -213,6 +214,30 @@ func TestMigrateReadsOnlyItsOwnSettings(t *testing.T) {
 	}
 	if c.DatabaseURL != "postgres://mile_migrator@localhost/mile" || c.LogLevel != slog.LevelWarn || c.Env != "development" {
 		t.Fatalf("unexpected migrate configuration: %#v", c)
+	}
+}
+
+func TestInsecureDatabaseIsRefusedUnlessAccepted(t *testing.T) {
+	for _, tc := range []struct {
+		values map[string]string
+		want   bool
+	}{
+		{nil, false},
+		{map[string]string{"MILE_DATABASE_ALLOW_INSECURE": "false"}, false},
+		{map[string]string{"MILE_DATABASE_ALLOW_INSECURE": "true"}, true},
+	} {
+		values := withDatabase(tc.values)
+		values["MILE_DATABASE_MIGRATOR_URL"] = "postgres://mile_migrator@localhost/mile"
+		c, err := load(lookupMap(values))
+		m, migrateErr := loadMigrate(lookupMap(values))
+		if err != nil || migrateErr != nil || c.DatabaseAllowInsecure != tc.want || m.DatabaseAllowInsecure != tc.want {
+			t.Errorf("%v: serve %v (%v), migrate %v (%v); want %v", tc.values, c.DatabaseAllowInsecure, err, m.DatabaseAllowInsecure, migrateErr, tc.want)
+		}
+	}
+	if _, err := loadMigrate(lookupMap(map[string]string{
+		"MILE_DATABASE_MIGRATOR_URL": "postgres://mile_migrator@localhost/mile", "MILE_DATABASE_ALLOW_INSECURE": "TRUE",
+	})); err == nil {
+		t.Error("migrate accepted a value that is neither true nor false")
 	}
 }
 

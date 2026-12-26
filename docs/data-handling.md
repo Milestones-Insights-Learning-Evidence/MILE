@@ -135,6 +135,7 @@ MILE encrypts three things itself: stored secrets, notebook notes and backups. E
 | Session, invitation and reset tokens | Stored as hashes | No key |
 | Names, emails, tasks, moves, reasons, reviews | Not encrypted by the software | Your disk or database encryption |
 | Traffic between browser and server | TLS at your reverse proxy | You |
+| Traffic between server and database | TLS with the database server verified; in production MILE refuses anything weaker unless the database is on the same machine or you accept the risk | You |
 
 Losing the master key makes encrypted settings and notebooks unreadable, and no one can recover them. Keep it with the backup key, not with the backups.
 
@@ -258,7 +259,7 @@ Every table, whose data it holds, and what erasure does to it.
 - **Erasure step** is the order in which the retention job deletes one membership's records: children before parents, so no row is left pointing at something already gone. Step 1 cancels queued work, step 7 removes the membership, step 8 the account if nothing else keeps it, and a final step copies the erasure log to the backup folder. Steps 2 and 3 belong to notebooks and reviews, which arrive in later releases.
 - **Kept** means the table holds configuration or identifiers only and is not erased with a person.
 
-This table is generated from the database schema (`db/inventory_doc.sql`), so it always matches the release it ships with.
+A test (`TestDataInventoryDocument`) compares this table with the `data_inventory` table of the database, so it always matches the release it ships with.
 
 <!-- inventory:start -->
 | Table | About whom | Author links (emptied on erasure) | Retention | Erasure step | Note |

@@ -58,6 +58,10 @@ jobs:
       - name: Verify the edition boundary
         run: make boundary-check
 
+      # internal/db/ is generated: it must match db/query/ and the migrations.
+      - name: Verify the generated database code
+        run: make generate-check
+
       # The database integration tests, and `serve` in the extension test below, need
       # PostgreSQL: the development stack from deploy/docker-compose.yml, with the
       # development-only settings from deploy/dev.env. MILE_TEST_REQUIRE_DATABASE=1
@@ -67,8 +71,13 @@ jobs:
 
       - name: Load the development database settings
         run: |
-          grep -E '^[A-Z][A-Z0-9_]*=' deploy/dev.env >> "$GITHUB_ENV"
-          echo "MILE_TEST_REQUIRE_DATABASE=1" >> "$GITHUB_ENV"
+          # pg_dump must be as new as the server, so the tests run it in the database container.
+          container="$(docker compose -f deploy/docker-compose.yml ps -q postgres)"
+          {
+            grep -E '^[A-Z][A-Z0-9_]*=' deploy/dev.env
+            echo "MILE_TEST_REQUIRE_DATABASE=1"
+            echo "MILE_TEST_PG_EXEC=docker exec -i $container"
+          } >> "$GITHUB_ENV"
 
       - name: Apply the migrations
         run: go run ./cmd/mile migrate
@@ -179,8 +188,8 @@ jobs:
   # upstream push cannot change the result of an unchanged pull request; the 19 entry
   # must match the default in deploy/docker-compose.yml. To bump, resolve the digest
   # first: `docker buildx imagetools inspect postgres:<tag>`. Each job applies the
-  # embedded migrations as mile_migrator, checks a second run applies nothing, runs
-  # the schema tests as the real roles, and runs the database integration tests.
+  # embedded migrations as mile_migrator, checks a second run applies nothing, and
+  # runs the database integration tests, which check the schema as the real roles.
   database:
     name: Database Schema on PostgreSQL ${{ matrix.postgres }}
     runs-on: ubuntu-latest
@@ -222,8 +231,13 @@ jobs:
 
       - name: Load the development database settings
         run: |
-          grep -E '^[A-Z][A-Z0-9_]*=' deploy/dev.env >> "$GITHUB_ENV"
-          echo "MILE_TEST_REQUIRE_DATABASE=1" >> "$GITHUB_ENV"
+          # pg_dump must be as new as the server, so the tests run it in the database container.
+          container="$(docker compose -f deploy/docker-compose.yml ps -q postgres)"
+          {
+            grep -E '^[A-Z][A-Z0-9_]*=' deploy/dev.env
+            echo "MILE_TEST_REQUIRE_DATABASE=1"
+            echo "MILE_TEST_PG_EXEC=docker exec -i $container"
+          } >> "$GITHUB_ENV"
 
       - name: Compile the single binary
         run: |
@@ -256,11 +270,7 @@ jobs:
             if [ "$run" = 1 ]; then check "$log" "$want"; else check "$log" 0; fi
           done
 
-      # The script connects over the container's local socket as each role and
-      # writes its scratch files to /tmp in the container.
-      - name: Run the schema tests as the real roles
-        run: docker compose -f deploy/docker-compose.yml exec -T postgres sh -c 'cd /tmp && PGADMIN=postgres bash /mile/db/test/schema_test.sh'
-
+      # TestSchema checks every rule in db/SCHEMA.md as the real roles.
       - name: Run the database integration tests
         run: go test -v -count=1 ./internal/database/...
 
@@ -274,7 +284,8 @@ jobs:
   # Phase 2 the script also starts its own PostgreSQL (the default image from
   # deploy/docker-compose.yml) with random role passwords, runs `migrate` in the
   # image, checks `serve` refuses the migrator role, and checks /readyz follows the
-  # database: 503 while it is paused, 200 again after.
+  # database: 503 while it is paused, 200 again after. It runs in production mode,
+  # over TLS with the server verified, and checks that anything weaker is refused.
   container:
     name: Container Smoke Test
     runs-on: ubuntu-latest

@@ -17,7 +17,7 @@ The Community edition in this repository, as designed in plan v4.1 and built up 
 | Label | Meaning |
 | --- | --- |
 | Tested | In the repository, with tests that run in CI. |
-| Schema-tested | In the migrations. The 133 schema tests pass on PostgreSQL 16 to 19 under the real roles, run locally (`db/SCHEMA.md`). CI runs them from Phase 2 (O62). |
+| Schema-tested | In the migrations. The 133 schema tests pass on PostgreSQL 16 to 19 under the real roles, in CI (`db/SCHEMA.md`, O62). |
 | In progress (P2) | Designed and being built in Phase 2; not merged. |
 | Designed | Accepted in the plan or an ADR. No code yet. |
 | Planned (Pn) | Work item of phase n, with no design detail beyond the plan. |
@@ -190,15 +190,15 @@ Asset codes refer to section 3. "P*n*" is a plan phase.
 | ID | STRIDE | Threat | Assets | Mitigation (where) | Status | Residual risk |
 | --- | --- | --- | --- | --- | --- | --- |
 | T20 | S, E | `serve` runs as a privileged role by mistake, or a swapped secret file points it at one | I1, I6 | `serve` asks the database who it is (the URL's user name is not trusted) and refuses a superuser, the database owner or a member of it, a table owner, a member of `mile_retention` or `mile_backup`, or a role outside `mile_runtime` (App; plan 4.6) | In progress (P2) | |
-| T21 | T, I | Traffic between `serve` and PostgreSQL is read or changed; the password is captured | K2, C1 to C5 | The connection uses whatever `sslmode` the URL gives. Nothing requires TLS or certificate verification yet. | Decided (TM-1), not built | High where the database is on another host over a network the customer does not control. |
-| T22 | T | SQL injection | All | SQLc-generated, parameterised queries (ADR-01 §2.1; plan 8). If it happens, the role limits what it can do: no DDL, no history rewrite, no erasure-log read (DB) | Designed (SQLc arrives in P2); role limits schema-tested | Injection as `mile_app` could still read most data and insert false events. |
+| T21 | T, I | Traffic between `serve` and PostgreSQL is read or changed; the password is captured | K2, C1 to C5 | In production, `serve` and `migrate` refuse a connection that does not verify the server as `sslmode=verify-full` does, before they send a password. A database on the same machine is exempt (App; `CheckVerifiedTLS`). | Tested | An administrator can accept the risk with `MILE_DATABASE_ALLOW_INSECURE=true`; each start then logs a warning. Outside production nothing is checked. |
+| T22 | T | SQL injection | All | SQLc-generated, parameterised queries (ADR-01 §2.1; plan 8). If it happens, the role limits what it can do: no DDL, no history rewrite, no erasure-log read (DB) | sqlc in use; role limits schema-tested | Injection as `mile_app` could still read most data and insert false events. |
 | T23 | T | A bug or a compromised application connection rewrites or deletes history | I1, I3, I4 | Append-only triggers on 20 event tables; column grants; no `TRUNCATE` on any table; no `CREATE` or `TEMP`; owns nothing (DB; migration 0007) | Schema-tested | Appending false events remains possible for whoever controls `mile_app`. |
 | T24 | T | Application writes a settings change without its log entry, or forges one | I7 | The log is written by a trigger with the owner's rights; `mile_app` has no `INSERT` on it (DB; migration 0006) | Schema-tested | |
 | T25 | I | Personal content enters job payloads | C4 | Payload shape check: numbers, booleans and short lowercase tokens only (DB; DEC64) | Schema-tested | The outbox content limits for messages are Phase 5 (DEC70). |
 | T26 | R | Application forges or suppresses audit entries | C4 | Entries cannot be changed or deleted except by retention (DB). Defined actions only (foreign key) | Schema-tested | `mile_app` writes audit entries, so their content is only as trustworthy as the server. |
 | T27 | I | Application reads the erasure log | C5 | No grant (DB) | Schema-tested | `mile_app` reads everything else, including password hashes and encrypted secrets, as it must. |
 | T28 | I | Database URL with its password appears in an error or log | K1, K2 | Configuration errors name the setting, never the value; pool errors never repeat the URL; `_FILE` form (Config, App) | Tested for configuration; pool in progress (P2) | |
-| T29 | D | Requests exhaust the pool; long queries or lock waits stall the server | Availability | Configurable pool maximum, 2 to 100, provisional default 10 (Config). The `428` handshake holds no transaction while a person chooses (ADR-03 §2). Deadlock and serialization retries are bounded (App). | Pool in progress (P2); sizing Phase 8; timeouts open (TM-2, TM-3) | No statement, lock or idle-in-transaction timeout is set. |
+| T29 | D | Requests exhaust the pool; long queries or lock waits stall the server | Availability | Configurable pool maximum, 2 to 100, provisional default 10 (Config). The `428` handshake holds no transaction while a person chooses (ADR-03 §2). Deadlock and serialization retries are bounded (App). PostgreSQL ends a statement of `serve` after 30 seconds, a lock wait after 5 and an idle transaction after 60. | Tested; sizing Phase 8 (TM-3) | The values are starting points, reviewed in Phase 8. An administrator can change them in the URL. |
 | T30 | D | Queue tables bloat | Availability | Prompt deletion of finished rows; autovacuum settings (ADR-05 consequences) | Planned (P5) | |
 | T31 | E | `mile_app` is made a member of `mile_retention`, which switches off the append-only guard for it | I1 | The guard checks that membership; `roles.sql` warns; `serve` refuses it (DB, App) | Schema-tested; refusal in progress (P2) | |
 | T32 | E | The `serve` process holds credentials beyond `mile_app`: retention runs and scheduled backups run inside it (ADR-05 §4; plan 4.5), and plan Phase 8 sizes "the retention role's pool" | I1, I6, C1 to C5 | Role separation is per connection. A flaw reached through a request runs as `mile_app`. Code execution in the process reaches every credential and key it holds, including K5. | Open (TM-4) | |
@@ -317,7 +317,7 @@ All queries are SQLc-generated and parameterised (ADR-01 §2.1, plan 8). Dynamic
 
 ### 6.9 Denial of service against the database
 
-The pool's maximum is configurable from 2 to 100, with a provisional default of 10. Its final sizing, the share for workers, the LISTEN connection, the retention pool and the behaviour when no connection is free are Phase 8 work, deferred by the owner on 20 December 2026 (plan Phase 8). Pool metrics (in use, idle, waiting) arrive in Phase 2 so that Phase 8 can size it. No statement, lock or idle-in-transaction timeout is decided (TM-2).
+The pool's maximum is configurable from 2 to 100, with a provisional default of 10. Its final sizing, the share for workers, the LISTEN connection, the retention pool and the behaviour when no connection is free are Phase 8 work, deferred by the owner on 20 December 2026 (plan Phase 8). Pool metrics (in use, idle, waiting) arrive in Phase 2 so that Phase 8 can size it. Statement, lock and idle-in-transaction limits are set (TM-2).
 
 ## 7. Assumptions and known limits
 
@@ -346,13 +346,13 @@ Known limits, stated in the sources:
 
 | ID | Question | Threats | Phase |
 | --- | --- | --- | --- |
-| TM-1 | **Decided by the owner on 26 December 2026, not built yet.** In production, MILE refuses to start unless the database URL uses `sslmode=verify-full`. Two exceptions: the database is on the same machine (loopback or a Unix socket), or the administrator explicitly accepts the risk in a setting. | T21 | P2, next change; P8 guide |
-| TM-2 | Statement, lock and idle-in-transaction timeouts: whether to set them, their values, and where (role settings or connection parameters). | T29 | P2 or P8 |
+| TM-1 | **Closed: decided by the owner on 26 December 2026 and built.** In production, MILE refuses to start unless the database URL uses `sslmode=verify-full`. Two exceptions: the database is on the same machine (loopback or a Unix socket), or the administrator explicitly accepts the risk with `MILE_DATABASE_ALLOW_INSECURE=true`. | T21 | Done; P8 guide |
+| TM-2 | **Closed: decided by the owner on 26 December 2026 and built.** `serve` sets a 30-second statement limit, a 5-second lock wait and a 60-second idle-in-transaction limit as connection parameters. A value in the database URL wins. `migrate` has none. | T29 | Done; values reviewed in P8 |
 | TM-3 | Pool sizing, the share for workers and the LISTEN connection, the retention pool, and what a request does when no connection is free. Already decided to be Phase 8 work. | T29 | P8 |
 | TM-4 | Retention runs and scheduled backups run inside `serve` (ADR-05 §4, plan 4.5), so the process would hold K3 and K4 beside K2 and K5. Accept that and say so, or run them in a separate process or command? | T32 | P5 to P7 |
 | TM-5 | How the erasure-log copy in the backup folder is protected against deliberate change, since its checksum sits beside it. | T44 | P7 |
 | TM-6 | How `restore` and `verify-backup` establish that a backup file came from this installation; and how a change of the configured backup public key is noticed. | T45 | P7 |
-| TM-7 | Should the erasure log be writable only through the `log_erasure` trigger with the owner's rights, as the settings change log is, instead of a direct `INSERT` grant to `mile_retention`? | T44, 6.5 | P2 or P7 |
+| TM-7 | Should the erasure log be writable only through the `log_erasure` trigger with the owner's rights, as the settings change log is, instead of a direct `INSERT` grant to `mile_retention`? | T44, 6.5 | P7 |
 | TM-8 | Which role performs the restore's replay deletes, and how they pass the append-only and erasure-log triggers. `roles.sql` says `mile_migrator` runs `restore`. | T43 | P7 |
 | TM-9 | Which clock decides retention expiry, reminder times, session and link expiry. Plan 3.6 names event times, durations, the undo window and review cutoffs. | 6.6 | P3, P5, P7 |
 | TM-10 | How the server learns the client's address behind a reverse proxy for sessions and sign-in audit entries (DEC71), and which proxies it trusts. | T13 | P3 |

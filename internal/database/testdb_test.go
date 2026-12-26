@@ -14,14 +14,16 @@ import (
 )
 
 // The integration tests need a PostgreSQL server on which db/roles.sql has
-// run. They are given three URLs:
+// run. They are given five URLs:
 //
 //	MILE_TEST_DATABASE_ADMIN_URL  a superuser on the `postgres` maintenance database
 //	MILE_DATABASE_URL             the application role, mile_app
 //	MILE_DATABASE_MIGRATOR_URL    the owner role, mile_migrator
+//	MILE_TEST_DATABASE_RETENTION_URL  the retention role, mile_retention_job
+//	MILE_TEST_DATABASE_BACKUP_URL     the backup role, mile_backup_job
 //
 // Each test creates its own throwaway database and drops it afterwards; the
-// database name in the last two URLs is replaced with it. Without the admin URL
+// database name in the last four URLs is replaced with it. Without the admin URL
 // the tests are skipped, unless MILE_TEST_REQUIRE_DATABASE=1 (CI), where a
 // silent skip would hide that nothing ran.
 
@@ -31,7 +33,7 @@ const testTimeout = 60 * time.Second
 
 // testServer holds the URLs of the server the integration tests use.
 type testServer struct {
-	admin, app, migrator string
+	admin, app, migrator, retention, backup string
 }
 
 func requireServer(t *testing.T) testServer {
@@ -45,17 +47,24 @@ func requireServer(t *testing.T) testServer {
 		}
 		t.Skip(how + " to run the database integration tests")
 	}
-	s := testServer{admin: admin, app: os.Getenv("MILE_DATABASE_URL"), migrator: os.Getenv("MILE_DATABASE_MIGRATOR_URL")}
-	if s.app == "" || s.migrator == "" {
-		t.Fatal("MILE_TEST_DATABASE_ADMIN_URL is set, so MILE_DATABASE_URL and MILE_DATABASE_MIGRATOR_URL must be too (see deploy/dev.env)")
+	s := testServer{admin: admin}
+	for name, value := range map[string]*string{
+		"MILE_DATABASE_URL":                &s.app,
+		"MILE_DATABASE_MIGRATOR_URL":       &s.migrator,
+		"MILE_TEST_DATABASE_RETENTION_URL": &s.retention,
+		"MILE_TEST_DATABASE_BACKUP_URL":    &s.backup,
+	} {
+		if *value = os.Getenv(name); *value == "" {
+			t.Fatalf("MILE_TEST_DATABASE_ADMIN_URL is set, so %s must be too (see deploy/dev.env)", name)
+		}
 	}
 	return s
 }
 
 // testDB is one throwaway database and the URLs that reach it as each role.
 type testDB struct {
-	name                 string
-	admin, app, migrator string
+	name                                    string
+	admin, app, migrator, retention, backup string
 }
 
 // newTestDB creates an empty database the way db/roles.sql creates `mile`:
@@ -71,7 +80,7 @@ func newTestDB(t *testing.T) testDB {
 	}
 	t.Cleanup(func() {
 		// t.Context is already cancelled when cleanups run.
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 		defer cancel()
 		conn, err := pgx.Connect(ctx, s.admin)
 		if err != nil {
@@ -96,10 +105,12 @@ func newTestDB(t *testing.T) testDB {
 		}
 	}
 	return testDB{
-		name:     name,
-		admin:    withDatabase(t, s.admin, name),
-		app:      withDatabase(t, s.app, name),
-		migrator: withDatabase(t, s.migrator, name),
+		name:      name,
+		admin:     withDatabase(t, s.admin, name),
+		app:       withDatabase(t, s.app, name),
+		migrator:  withDatabase(t, s.migrator, name),
+		retention: withDatabase(t, s.retention, name),
+		backup:    withDatabase(t, s.backup, name),
 	}
 }
 
@@ -116,7 +127,7 @@ func newTestRole(t *testing.T, db testDB, groups string) string {
 		t.Fatalf("create test role: %v", err)
 	}
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 		defer cancel()
 		conn, err := pgx.Connect(ctx, s.admin)
 		if err != nil {

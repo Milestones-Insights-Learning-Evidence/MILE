@@ -1,6 +1,8 @@
-# MILE (Milestones, Insight, Learning & Evidence) - SQLc Code Generation Configuration
-# Implementation Target: Phase 2 (Persistence, retention-aware schema, and transactions)
-# Reference: docs/adr/ADR-01-go-sqlc-single-binary.md & docs/IMPLEMENTATION_PLAN.md §7 (Phase 2)
+# MILE (Milestones, Insight, Learning & Evidence) - sqlc code generation (ADR-01)
+#
+# `make generate` turns the SQL in db/query/ into type-checked Go in internal/db/, reading the
+# schema from the migrations (sqlc skips the .down.sql files). Never edit internal/db/ by hand:
+# `make generate-check`, which CI runs, fails when it does not match the queries.
 version: "2"
 sql:
   - engine: "postgresql"
@@ -11,6 +13,9 @@ sql:
         package: "db"
         out: "internal/db"
         sql_package: "pgx/v5"
-        emit_json_tags: true
-        emit_interface: true
+        # Rows get no JSON tags: an API response is its own type, so a new column can never
+        # reach a client by accident.
+        emit_json_tags: false
         emit_empty_slices: true
+        # Only the tables the queries use.
+        omit_unused_structs: true

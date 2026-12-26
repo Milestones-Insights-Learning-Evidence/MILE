@@ -162,3 +162,20 @@ On `feat/p2-persistence`. Plan v4.1 Phase 2; `db/SCHEMA.md`; threat model draft 
 | Dependencies | `github.com/jackc/pgx/v5` v5.13.0 (MIT) and its modules `pgpassfile`, `pgservicefile`, `puddle/v2` (MIT), `golang.org/x/sync`, `golang.org/x/text` (BSD-3-Clause), added to `DEPENDENCY_LICENSES.md` and the allowlist. |
 | Documents | README, CONTRIBUTING, `docs/operations/monitoring.md`, `SECURITY.md`, `db/SCHEMA.md`, ADR-01, the data inventory in `docs/data-handling.md`, and the plan's Phase 2 status. New: `docs/threat-model.md`. |
 | Decided, not built | TM-1 (26 December): production will require `sslmode=verify-full` to the database, except on the same machine or when the administrator explicitly accepts the risk. |
+
+---
+
+## Phase 2, second part: safe connections, queries and tests - 2026-12-26
+
+On `feat/p2-queries`. Gate record: [`docs/gates/phase-2.md`](gates/phase-2.md).
+
+| Change | Detail |
+| --- | --- |
+| Verified database connections (TM-1) | **Breaking in production.** With `MILE_ENV=production`, `serve` and `migrate` refuse to start unless the database URL verifies the server (`sslmode=verify-full`). A database on the same machine is exempt. `MILE_DATABASE_ALLOW_INSECURE=true` accepts the risk and logs a warning at each start. A missing or malformed `sslrootcert` file is named in the error. |
+| Time limits (TM-2) | `serve` asks PostgreSQL to end a statement after 30 seconds, a lock wait after 5 and an idle transaction after 60. A value in `MILE_DATABASE_URL` wins. `migrate` has no limits. The values are reviewed in Phase 8. |
+| sqlc | `db/query/` holds the SQL and `internal/db/` the generated Go. sqlc 1.32.0 runs from an image pinned by digest, with no network. `make generate` writes the code; `make generate-check`, run in CI, fails when it is out of date. Generated rows have no JSON tags, so a new column cannot reach a client by accident. |
+| Write order | `InBoardTx` locks the board before a task, as `db/SCHEMA.md` requires, and `MustUpdate` turns an old version into `ErrStale` (`409`). First queries: lock a board, move a task, record the move. |
+| Schema tests in Go | `db/test/schema_test.sh` is replaced by `TestSchema`, with the same 133 checks under the same names. Concurrency checks wait for a real lock instead of sleeping. `make schema-test` is gone: `make test-db` runs everything. |
+| New tests | `TestSchemaScope`: boards, tasks and tags stay inside one department, and the settings log holds no secret. `TestDataInventoryDocument`: section 13 of `docs/data-handling.md` matches the database. The document used to cite a generator file that did not exist. |
+| Container smoke test | Runs in production mode over TLS with a throwaway certificate authority. It checks that `sslmode=require` and a certificate for another name are refused. |
+| Development settings | `deploy/dev.env` gains `MILE_TEST_DATABASE_RETENTION_URL` and `MILE_TEST_DATABASE_BACKUP_URL`, for the tests. |
