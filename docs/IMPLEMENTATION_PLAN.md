@@ -1,8 +1,8 @@
 # MILE - Production Implementation Plan
 
 Version: 4.1
-Updated: 2026-12-20
-Status: Phase 0 and Phase 1 are merged and CI passes (`docs/gates/`). Phase 2 is next. Its design is ahead of the code: ADR-07 and ADR-08 are written, the schema is drafted and tested on PostgreSQL 16 to 19, and its open questions (O59 to O66) were answered on 20 December 2026.
+Updated: 2026-12-26
+Status: Phases 0, 1 and 2 are merged and CI passes (`docs/gates/`). Phase 3, sign-in and first-run setup, is next.
 
 > **Naming.** The product is MILE (Milestones, Insight, Learning & Evidence). It replaces MOAJ (DEC83). Phase 0 renames everything that still says MOAJ, in one change. The Phase 2 schema already uses the `mile` prefix. This plan writes subcommands without the binary name.
 
@@ -28,9 +28,9 @@ Do not silently resolve conflicts by mixing incompatible requirements. Record th
 | --- | --- | --- |
 | Phase 0, foundation | Merged 11 December 2026; CI passes. The comparison with decisions workbook v9 remains (`docs/gates/phase-0.md`). | Finish the comparison. |
 | Phase 1, HTTP runtime | Re-verified and merged 16 December 2026; CI passes (`docs/gates/phase-1.md`). | None. |
-| Phase 2, persistence | The database layer merged 26 December 2026 (PR #5). The rest is on `feat/p2-queries`: sqlc and the first queries, the write order in the transaction layer, verified database connections, time limits, and the schema tests in Go. Gate record: `docs/gates/phase-2.md`. | Merge, then record the CI runs in the gate record. |
-| Phases 3 to 10 | Not started. | |
-| Validation track | Not started. | Start with Phase 2. |
+| Phase 2, persistence | Merged 26 December 2026 (PRs #5 and #6); CI passes (`docs/gates/phase-2.md`). | None. |
+| Phases 3 to 10 | Not started. | Phase 3: write the permissions matrix first. |
+| Validation track | Not started. It was due to start with Phase 2. | Start with Phase 3. |
 
 | Document | State |
 | --- | --- |
@@ -207,7 +207,7 @@ Retention cannot be switched off and is always finite (DEC22, DEC62). The clock 
 
 ### 4.6 Database roles
 
-Use separate migration, application, retention and backup database roles. Triggers and permissions must stop the normal application role bypassing append-only rules, including by `TRUNCATE` and DDL. `serve` refuses to start when connected as the migration role, an owner or a superuser. Nothing needs superuser rights, so a managed PostgreSQL service works. `db/roles.sql` creates the roles. The supported PostgreSQL versions are 16, 17, 18 and 19, each tested in CI (O62). A newer major version is added once CI passes on it.
+Use separate migration, application, retention and backup database roles. Triggers and permissions must stop the normal application role bypassing append-only rules, including by `TRUNCATE` and DDL. `serve` refuses to start when connected as the migration role, an owner or a superuser. The migration role runs `migrate` and `restore`. Nothing needs superuser rights, so a managed PostgreSQL service works. `db/roles.sql` creates the roles. The supported PostgreSQL versions are 16, 17, 18 and 19, each tested in CI (O62). A newer major version is added once CI passes on it.
 
 ## 5. Workflow and evidence contract
 
@@ -313,7 +313,7 @@ All of it is for the customer's own monitoring. Tracing, when it arrives in Phas
 ADR-08 holds the inventory and the rules. Keep it current: every new secret is added there. In short:
 
 - Database credentials for the four roles, the master key and the other process secrets come from the environment or a `_FILE`. They are never in the database.
-- The master key, supplied by the operator, encrypts every secret stored in the database and wraps the notebook key. Once an encrypted value exists, `serve` refuses to start without it. Losing it makes encrypted settings and notebooks unreadable; the install guide says so plainly and tells the operator to keep it with the backup key, not with the backups.
+- The master key, supplied by the operator, encrypts every secret stored in the database and wraps the notebook key. Once an encrypted value exists, `serve` refuses to start without it. Losing it makes encrypted settings and notebooks unreadable; the install guide says so plainly and tells the operator to keep a spare copy with the private backup key, not with the backups.
 - Mail, Slack and identity-provider secrets are never returned by the API after saving, and are left out of exports, logs, the settings change log and the support bundle.
 - Session, invitation and reset tokens are stored as hashes. Rotating the session and CSRF secrets ends sessions safely.
 - The backup key is kept apart from the backup folder. A restored database is fully readable only with this key and the master key, and the restore test proves both are needed and sufficient. The backup key is a public key, so the server can write backups it cannot read (ADR-08, O61).
@@ -375,7 +375,7 @@ Depends on: Phase 0.
 
 Outcome: trustworthy data foundations that already record what later phases need.
 
-Done in design and tested on PostgreSQL 16, 17, 18 and 19, outside the repository:
+Designed and tested on PostgreSQL 16, 17, 18 and 19 before the code:
 
 - The data inventory: every table, including those planned for later phases, who may see each row, who owns its retention, and the erasure order. It lives in the Data Handling document and in the `data_inventory` table.
 - The secrets inventory (ADR-08), a first draft of the Data Handling and Integrity document and the list of outbound destinations (section 4.1).
@@ -384,7 +384,7 @@ Done in design and tested on PostgreSQL 16, 17, 18 and 19, outside the repositor
 - Four database roles created without superuser rights (`db/roles.sql`), and append-only protection, including against `TRUNCATE` and DDL by the application role.
 - 133 tests under the real roles: each rule in `db/SCHEMA.md`, two writers at once, a dump taken by the backup role and restored, and the erasure of one person.
 
-Work (state in `docs/gates/phase-2.md`):
+Work (done; evidence in `docs/gates/phase-2.md`):
 
 - Write the threat model from the inventory (DEC45, O18).
 - After the Phase 0 gate, bring the migrations into the repository. Implement embedded migrations with an advisory lock, SQLc/pgx adapters, a connection pool and transaction interfaces. The pool's maximum is configurable with a provisional default; its final sizing is a Phase 8 item.
@@ -638,7 +638,7 @@ Answered by the owner: O63 on 5 December 2026, the rest on 20 December 2026. Eac
 | O59 | The default period for the review record | 12 months, the same as working evidence. It is a setting. |
 | O60 | Seven ADR-07 rules chosen to fill gaps (ADR-07 section 13) | All seven accepted. |
 | O61 | Backup encryption with a public key, or a shared key | Public key: a stolen server cannot read old backups. |
-| O62 | Supported PostgreSQL versions | 16, 17, 18 and 19, plus each newer major version once CI passes on it. All four pass the schema tests locally; CI runs them in Phase 2. Version 15 leaves community support in November 2027, so it is not worth starting on. |
+| O62 | Supported PostgreSQL versions | 16, 17, 18 and 19, plus each newer major version once CI passes on it. All four pass the schema tests in CI. Version 15 leaves community support in November 2027, so it is not worth starting on. |
 | O63 | May the mover undo a forward move inside the window? | Yes. It is the cheapest fix for a slip, and both events are kept. |
 | O64 | Limits added by the schema audit: a cohort of at most five years, a membership that cannot end after its cohort, an undo window of at most one hour, ranges for the other numeric settings | Accepted. They close ways around finite retention and the undo rule. |
 | O65 | Restore replays the whole erasure log, not only entries newer than the dump | Accepted. It corrects DEC60. |
@@ -660,10 +660,10 @@ Other open items.
 
 ## 11. Next implementation step
 
-1. Phase 2: write the threat model, bring the migrations into the repository and build the persistence layer on them.
+1. Phase 3: write the permissions matrix from DEC68, then build sign-in, roles and first-run setup.
 2. Phase 0: finish the comparison of the documents with decisions workbook v9.
 
-Start the validation track at the same time as Phase 2.
+Start the validation track at the same time as Phase 3.
 
 ## Appendix A. Plan defaults (the former D1 to D17)
 

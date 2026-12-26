@@ -34,7 +34,7 @@ The Enterprise edition is not in this repository. It is built in a private repos
 | --- | --- | --- |
 | **Phase 0** | Repository foundation, licensing boundaries, ADRs, CI, and strict config loader | Realigned with plan v4.1 and merged; owner's open items in `docs/gates/phase-0.md` |
 | **Phase 1** | HTTP runtime (`mile serve`), graceful drain, RFC 9457 errors, `/healthz`, `/readyz`, `/metrics`, Prometheus/Grafana baseline, container image | Re-verified in CI: container smoke test and tests with no network; gate evidence in `docs/gates/phase-1.md` |
-| **Phase 2** | PostgreSQL persistence: schema, database roles, append-only protection, migrations, and SQLc adapters | In progress: schema, roles, append-only protection, embedded migrations (`mile migrate`) and the database connection in `serve` are in the repository and tested in CI on PostgreSQL 16 to 19; SQLc adapters not yet |
+| **Phase 2** | PostgreSQL persistence: schema, database roles, append-only protection, migrations, and SQLc adapters | Merged and tested in CI on PostgreSQL 16 to 19; gate evidence in `docs/gates/phase-2.md` |
 | **Phase 3** | Authentication (Argon2id, sessions, CSRF, basic OIDC), roles and permissions, and first-run setup | Planned |
 | **Phase 4** | First usable workflow slice: the board, task versioning (`409`), and reason prompts on backward moves (`428`) | Planned |
 | **Phase 5** | Background work inside the server process: a PostgreSQL-backed job queue, scheduler, and notification outbox | Planned |

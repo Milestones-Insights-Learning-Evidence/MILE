@@ -18,7 +18,7 @@ The Community edition in this repository, as designed in plan v4.1 and built up 
 | --- | --- |
 | Tested | In the repository, with tests that run in CI. |
 | Schema-tested | In the migrations. The 133 schema tests pass on PostgreSQL 16 to 19 under the real roles, in CI (`db/SCHEMA.md`, O62). |
-| In progress (P2) | Designed and being built in Phase 2; not merged. |
+| Built (Pn) | In the repository since phase n, with no test aimed at this threat. |
 | Designed | Accepted in the plan or an ADR. No code yet. |
 | Planned (Pn) | Work item of phase n, with no design detail beyond the plan. |
 | Open | Not decided. Section 8 lists it. |
@@ -78,8 +78,8 @@ flowchart LR
 | Boundary | Between | What crosses it | State today |
 | --- | --- | --- | --- |
 | TB1 | Browser, reverse proxy and `serve` | Sign-in, every user action, live updates | HTTP runtime, headers and limits built (Phase 1). Sign-in Phase 3; the board Phase 4. |
-| TB2 | `serve` and PostgreSQL | All reads and writes of the running server | Pool, role check, schema check and retries in progress (P2). |
-| TB3 | Operator CLI and PostgreSQL | Schema changes; later dumps and restores | `migrate` in progress (P2). Backup and restore Phase 7. |
+| TB2 | `serve` and PostgreSQL | All reads and writes of the running server | Pool, role check, schema check and retries built and tested (P2). |
+| TB3 | Operator CLI and PostgreSQL | Schema changes; later dumps and restores | `migrate` built and tested (P2). Backup and restore Phase 7. |
 | TB4 | The server or CLI, the backup folder and key storage | Encrypted dumps, erasure-log copies, keys | Phase 7 (ADR-08 §5 to §7). |
 | TB5 | `serve` and the customer's monitoring and logs | Metrics, logs | Built and tested (Phase 1). |
 | TB6 | `serve` and configured outbound destinations | Notifications, sign-in requests; later backups and traces | Phases 3, 5 and 10 (plan 4.1). Nothing leaves by default. |
@@ -111,7 +111,7 @@ From ADR-08 §1. Every new secret is added there first (plan 6.5).
 | K3 | Credential of `mile_retention_job` | Environment or `_FILE` (ADR-08 §1) | Read everything; delete evidence and accounts under a declared run; write erasure-log entries. |
 | K4 | Credential of `mile_backup_job` | Environment or `_FILE` | Read every table and sequence, including the erasure log and password hashes. |
 | K5 | Master key | Environment or `_FILE` for `serve` | Decrypts stored integration secrets and unwraps the notebook key. Its loss makes both unrecoverable (ADR-08 consequences). |
-| K6 | Backup private key | Offline, apart from the backups (ADR-08 §5) | Decrypts every backup. Without the master key, notebooks and stored secrets inside stay encrypted. |
+| K6 | Backup private key | Offline, with a spare master key and apart from the backups (ADR-08 §5) | Decrypts every backup. Without the master key, notebooks and stored secrets inside stay encrypted. |
 | K7 | Backup public key | With the server | Integrity only: whoever replaces it chooses who can read future backups. |
 | K8 | Session and CSRF signing secrets, bootstrap secret | Generated locally or `_FILE` (Phase 3) | Forged sessions or forms; first-run takeover before setup completes. |
 | K9 | Metrics token | Environment or `_FILE` | Read access to `/metrics`. |
@@ -189,7 +189,7 @@ Asset codes refer to section 3. "P*n*" is a plan phase.
 
 | ID | STRIDE | Threat | Assets | Mitigation (where) | Status | Residual risk |
 | --- | --- | --- | --- | --- | --- | --- |
-| T20 | S, E | `serve` runs as a privileged role by mistake, or a swapped secret file points it at one | I1, I6 | `serve` asks the database who it is (the URL's user name is not trusted) and refuses a superuser, the database owner or a member of it, a table owner, a member of `mile_retention` or `mile_backup`, or a role outside `mile_runtime` (App; plan 4.6) | In progress (P2) | |
+| T20 | S, E | `serve` runs as a privileged role by mistake, or a swapped secret file points it at one | I1, I6 | `serve` asks the database who it is (the URL's user name is not trusted) and refuses a superuser, the database owner or a member of it, a table owner, a member of `mile_retention` or `mile_backup`, or a role outside `mile_runtime` (App; plan 4.6) | Tested | |
 | T21 | T, I | Traffic between `serve` and PostgreSQL is read or changed; the password is captured | K2, C1 to C5 | In production, `serve` and `migrate` refuse a connection that does not verify the server as `sslmode=verify-full` does, before they send a password. A database on the same machine is exempt (App; `CheckVerifiedTLS`). | Tested | An administrator can accept the risk with `MILE_DATABASE_ALLOW_INSECURE=true`; each start then logs a warning. Outside production nothing is checked. |
 | T22 | T | SQL injection | All | SQLc-generated, parameterised queries (ADR-01 §2.1; plan 8). If it happens, the role limits what it can do: no DDL, no history rewrite, no erasure-log read (DB) | sqlc in use; role limits schema-tested | Injection as `mile_app` could still read most data and insert false events. |
 | T23 | T | A bug or a compromised application connection rewrites or deletes history | I1, I3, I4 | Append-only triggers on 20 event tables; column grants; no `TRUNCATE` on any table; no `CREATE` or `TEMP`; owns nothing (DB; migration 0007) | Schema-tested | Appending false events remains possible for whoever controls `mile_app`. |
@@ -197,22 +197,22 @@ Asset codes refer to section 3. "P*n*" is a plan phase.
 | T25 | I | Personal content enters job payloads | C4 | Payload shape check: numbers, booleans and short lowercase tokens only (DB; DEC64) | Schema-tested | The outbox content limits for messages are Phase 5 (DEC70). |
 | T26 | R | Application forges or suppresses audit entries | C4 | Entries cannot be changed or deleted except by retention (DB). Defined actions only (foreign key) | Schema-tested | `mile_app` writes audit entries, so their content is only as trustworthy as the server. |
 | T27 | I | Application reads the erasure log | C5 | No grant (DB) | Schema-tested | `mile_app` reads everything else, including password hashes and encrypted secrets, as it must. |
-| T28 | I | Database URL with its password appears in an error or log | K1, K2 | Configuration errors name the setting, never the value; pool errors never repeat the URL; `_FILE` form (Config, App) | Tested for configuration; pool in progress (P2) | |
+| T28 | I | Database URL with its password appears in an error or log | K1, K2 | Configuration errors name the setting, never the value; pool errors never repeat the URL; `_FILE` form (Config, App) | Tested | |
 | T29 | D | Requests exhaust the pool; long queries or lock waits stall the server | Availability | Configurable pool maximum, 2 to 100, provisional default 10 (Config). The `428` handshake holds no transaction while a person chooses (ADR-03 §2). Deadlock and serialization retries are bounded (App). PostgreSQL ends a statement of `serve` after 30 seconds, a lock wait after 5 and an idle transaction after 60. | Tested; sizing Phase 8 (TM-3) | The values are starting points, reviewed in Phase 8. An administrator can change them in the URL. |
 | T30 | D | Queue tables bloat | Availability | Prompt deletion of finished rows; autovacuum settings (ADR-05 consequences) | Planned (P5) | |
-| T31 | E | `mile_app` is made a member of `mile_retention`, which switches off the append-only guard for it | I1 | The guard checks that membership; `roles.sql` warns; `serve` refuses it (DB, App) | Schema-tested; refusal in progress (P2) | |
+| T31 | E | `mile_app` is made a member of `mile_retention`, which switches off the append-only guard for it | I1 | The guard checks that membership; `roles.sql` warns; `serve` refuses it (DB, App) | Schema-tested; refusal tested | |
 | T32 | E | The `serve` process holds credentials beyond `mile_app`: retention runs and scheduled backups run inside it (ADR-05 §4; plan 4.5), and plan Phase 8 sizes "the retention role's pool" | I1, I6, C1 to C5 | Role separation is per connection. A flaw reached through a request runs as `mile_app`. Code execution in the process reaches every credential and key it holds, including K5. | Open (TM-4) | |
 
 ### 5.3 TB3: operator CLI and PostgreSQL
 
 | ID | STRIDE | Threat | Assets | Mitigation (where) | Status | Residual risk |
 | --- | --- | --- | --- | --- | --- | --- |
-| T33 | T | A migration file changed after it was applied; a binary older than the database | I9 | `schema_migrations` records each migration's SHA-256. `migrate` and `serve` refuse a changed file, a gap, or a version the binary does not know; `serve` also refuses an older schema (App) | In progress (P2) | Checksums detect drift between binary and database. They do not prove the binary is genuine; that is release signing (T55). |
-| T34 | T | Two migrations run at once | I9 | Session-level advisory lock; history read only after the lock is taken (App) | In progress (P2) | |
-| T35 | T | A migration half-applies | All | Each migration and its history row commit in one transaction (App) | In progress (P2) | |
+| T33 | T | A migration file changed after it was applied; a binary older than the database | I9 | `schema_migrations` records each migration's SHA-256. `migrate` and `serve` refuse a changed file, a gap, or a version the binary does not know; `serve` also refuses an older schema (App) | Tested | Checksums detect drift between binary and database. They do not prove the binary is genuine; that is release signing (T55). |
+| T34 | T | Two migrations run at once | I9 | Session-level advisory lock; history read only after the lock is taken (App) | Tested | |
+| T35 | T | A migration half-applies | All | Each migration and its history row commit in one transaction (App) | Tested | |
 | T36 | T | Migration history edited | I9 | Rows can never be updated or deleted, by the owner either (DB trigger) | Schema-tested | The owner can disable the trigger (DEC72). |
-| T37 | T | Development rollback files run against production | All | Only `.up.sql` files are embedded; a release never runs a down file (App) | In progress (P2) | |
-| T38 | E | `migrate` run as a superuser or a non-owner, leaving objects owned by the wrong role | I1 | `migrate` refuses a superuser (session or current user) and any role that is not the database owner (App) | In progress (P2) | |
+| T37 | T | Development rollback files run against production | All | Only `.up.sql` files are embedded; a release never runs a down file (App) | Tested | |
+| T38 | E | `migrate` run as a superuser or a non-owner, leaving objects owned by the wrong role | I1 | `migrate` refuses a superuser (session or current user) and any role that is not the database owner (App) | Tested | |
 | T39 | E | The `mile_migrator` credential is kept where `serve` runs, or leaks | I1, I6, I7 | `serve` reads only `MILE_DATABASE_URL`; `migrate` reads `MILE_DATABASE_MIGRATOR_URL` (Config). Where the operator keeps K1 is not documented yet. | Open (TM-13) | Whoever holds K1 can change anything undetected (DEC72). |
 | T40 | I | The `mile_backup_job` credential leaks | C1 to C5 | Read-only role (DB; O66) | Grants schema-tested; command planned (P7) | It reads every row, including password hashes and the erasure log. |
 
@@ -225,14 +225,14 @@ Asset codes refer to section 3. "P*n*" is a plan phase.
 | T43 | T | Restoring an older backup brings back erased records, old sessions or waiting messages | C1 to C4 | Before access reopens: replay the whole erasure log (O65), revoke every session and unused link, cancel waiting messages, re-plan scheduled work, set connection rights again (App; plan 4.5, DEC65) | Designed (P7) | Erasures after the newest saved log copy are lost with the server; the operator keeps their own record of erasure requests (data-handling §12). |
 | T44 | T | The erasure-log copy in the backup folder is edited: an added entry makes a restore delete a live record; a removed entry lets erased data return | I6 | JSON lines with a SHA-256 checksum file beside it (ADR-02 §4.4, ADR-08 §7). The checksum detects accidental damage, not a deliberate edit by someone who can write the folder. | Open (TM-5) | |
 | T45 | S, T | A planted backup: anyone who has the public key can produce a file that decrypts correctly | C1 to C5 | Encryption to a public key gives confidentiality, not proof of origin. How `restore` and `verify-backup` establish where a file came from is not decided. | Open (TM-6) | |
-| T46 | D | The master key or the backup private key is lost | Availability, K5, K6 | Install guide says so plainly; keep keys apart from the backups; more than one backup copy (ADR-08 consequences; DEC33) | Designed; guide planned (P8) | Loss of K5 is permanent loss of notebooks and stored secrets. |
+| T46 | D | The master key or the backup private key is lost | Availability, K5, K6 | Install guide says so plainly; keep a spare master key with the backup private key, apart from the backups; more than one backup copy (ADR-08 consequences; DEC33) | Designed; guide planned (P8) | Loss of K5 is permanent loss of notebooks and stored secrets. |
 
 ### 5.5 TB5: monitoring and logs
 
 | ID | STRIDE | Threat | Assets | Mitigation (where) | Status | Residual risk |
 | --- | --- | --- | --- | --- | --- | --- |
 | T47 | I | `/metrics` read by an unauthorised party | Operational data | Bearer token of at least 32 characters required in production and on any non-loopback listener; constant-time comparison; without a token only loopback peers are served, judged by the socket address and never by forwarding headers (Config, App) | Tested | In development mode on loopback, a reverse proxy on the same host that forwards `/metrics` would expose it, because the proxy's address is loopback. Production mode always requires the token. |
-| T48 | I | Metric labels or logs carry personal data | C1 to C3 | Labels limited to route patterns, methods and status codes; logs carry record identifiers only (App; DEC64, plan 6.3) | Tested for HTTP; database metrics in progress (P2) | Every later metric and log line must keep to the rule. |
+| T48 | I | Metric labels or logs carry personal data | C1 to C3 | Labels limited to route patterns, methods and status codes; logs carry record identifiers only (App; DEC64, plan 6.3) | Tested for HTTP; database metrics built (P2) | Every later metric and log line must keep to the rule. |
 | T49 | T | Log forging through a client-supplied request identifier | C4 | Server-generated request IDs; client header ignored (App) | Tested | |
 | T50 | D | Metric series explosion | Availability | Unknown routes recorded as `unmatched`, unknown methods as `OTHER` (App) | Tested | |
 
@@ -270,7 +270,7 @@ Asset codes refer to section 3. "P*n*" is a plan phase.
 
 | Login role (group) | Used by | Can | Cannot |
 | --- | --- | --- | --- |
-| `mile_migrator` (owner) | `migrate`; `restore` according to `roles.sql` | Everything on the schema, including disabling triggers | Nothing is withheld from an owner (DEC72). `migrate` refuses to run as anyone else, or as a superuser. |
+| `mile_migrator` (owner) | `migrate`; `restore` (P7) | Everything on the schema, including disabling triggers | Nothing is withheld from an owner (DEC72). `migrate` refuses to run as anyone else, or as a superuser. |
 | `mile_app` (`mile_runtime`) | `serve` | Read every table except the erasure log; insert into the listed tables; update named columns of non-ledger tables; delete only checkpoints, jobs, outbox rows and idempotency keys | Update, delete or truncate any event table; run DDL; create temporary tables; read the erasure log; write the settings change log directly |
 | `mile_retention_job` (`mile_retention`) | The retention process (P7) | Read everything; delete evidence, accounts and operational rows; empty author links; insert into the erasure log and the audit log | Delete without a declared run (`mile.erasure_run` and `mile.erasure_cause`); update anything but author links and job state; change the erasure log |
 | `mile_backup_job` (`mile_backup`) | `backup` (P7) | Read every table and sequence | Change anything |
@@ -286,7 +286,7 @@ Two limits of this separation:
 
 ### 6.3 Refusing a privileged role at start-up
 
-Before it listens, `serve` connects, asks the database who it is, and refuses the roles listed in T20. It then compares the schema history with the migrations it embeds (I9). `/readyz` checks that a connection can be borrowed and answers. These are in progress in Phase 2 and are a gate condition ("`serve` refuses a privileged database role").
+Before it listens, `serve` connects, asks the database who it is, and refuses the roles listed in T20. It then compares the schema history with the migrations it embeds (I9). `/readyz` checks that a connection can be borrowed and answers. These are built and tested, and were a Phase 2 gate condition ("`serve` refuses a privileged database role").
 
 ### 6.4 Migration integrity
 
@@ -309,7 +309,7 @@ Residual: the database host's clock is the reference for everything. A wrong clo
 - Every task change raises the version by one (DB). The application's `WHERE version = $expected` turns a stale request into `409` (plan 5.1, `db/SCHEMA.md`).
 - An idempotency key is scoped to one user and one task, kept as a hash of the request for 24 hours by default (bounded 1 to 168 hours); a reused key with a different body is refused (App; plan 5.1, migration 0006).
 - A backward move without a valid reason gets `428` and commits nothing. The transaction ends before the response, so no lock waits on a person (ADR-03 §2). A reason from an outdated code set gets a fresh `428` (ADR-03 §6).
-- A board version switch and a card write take the board lock in the same order; the application retries a deadlock or serialization failure a bounded number of times (`db/SCHEMA.md`; App, in progress).
+- A board version switch and a card write take the board lock in the same order; the application retries a deadlock or serialization failure a bounded number of times (`db/SCHEMA.md`; App, tested).
 
 ### 6.8 SQL injection
 
@@ -353,7 +353,7 @@ Known limits, stated in the sources:
 | TM-5 | How the erasure-log copy in the backup folder is protected against deliberate change, since its checksum sits beside it. | T44 | P7 |
 | TM-6 | How `restore` and `verify-backup` establish that a backup file came from this installation; and how a change of the configured backup public key is noticed. | T45 | P7 |
 | TM-7 | Should the erasure log be writable only through the `log_erasure` trigger with the owner's rights, as the settings change log is, instead of a direct `INSERT` grant to `mile_retention`? | T44, 6.5 | P7 |
-| TM-8 | Which role performs the restore's replay deletes, and how they pass the append-only and erasure-log triggers. `roles.sql` says `mile_migrator` runs `restore`. | T43 | P7 |
+| TM-8 | How the restore's replay deletes pass the append-only and erasure-log triggers. The role is settled: `mile_migrator` runs `restore` (owner, 26 December 2026; ADR-02 §4.2). | T43 | P7 |
 | TM-9 | Which clock decides retention expiry, reminder times, session and link expiry. Plan 3.6 names event times, durations, the undo window and review cutoffs. | 6.6 | P3, P5, P7 |
 | TM-10 | How the server learns the client's address behind a reverse proxy for sessions and sign-in audit entries (DEC71), and which proxies it trusts. | T13 | P3 |
 | TM-11 | Should a change of a cohort's dates be an audited action? It moves the retention clock; `membership.change` covers memberships only. | T19 | P3 or P7 |

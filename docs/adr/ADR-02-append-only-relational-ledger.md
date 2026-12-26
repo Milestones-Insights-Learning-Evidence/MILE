@@ -1,6 +1,6 @@
 # ADR-02: Append-only relational transition ledger and the retention-bounded privacy contract
 
-- Status: Accepted, 1 November 2026. Corrected 5 December 2026 to match plan v4.1 and the Phase 2 schema: the erasure log is written by the database, a copy goes to the backup folder, a restore replays the whole log, and backups have a stated lifetime. The same correction drops the `mile worker` process (ADR-05), the 1–6 year retention window, the free-text `OTHER` reason, Community long-term aggregates and the "tamper-evident" claim, and adds the backup role. The git history keeps the first version.
+- Status: Accepted, 1 November 2026. Corrected 5 December 2026 to match plan v4.1 and the Phase 2 schema: the erasure log is written by the database, a copy goes to the backup folder, a restore replays the whole log, and backups have a stated lifetime. The same correction drops the `mile worker` process (ADR-05), the 1–6 year retention window, the free-text `OTHER` reason, Community long-term aggregates and the "tamper-evident" claim, and adds the backup role. Corrected 26 December 2026: the migration role also runs `restore` (section 4.2). The git history keeps the first version.
 - Decisions: DEC33, DEC38, DEC60 to DEC65, DEC72 (decisions workbook v9); O59, O65, O66
 - Plan: sections 4, 5.1 and 6.2; Appendix A (D8 to D10)
 - References: `IMS-BRD-1.0` (`BR-WF-03`, `NFR-02`, `NFR-04`), Blueprint v1.0 §2, `IMS-GOV-01` §5, ADR-07, ADR-08, `db/SCHEMA.md`
@@ -42,7 +42,7 @@ The Phase 0 review found four gaps in the specifications: two names for the dura
 
 **4.2 Four database roles (plan section 4.6, O66).**
 
-- The **migration** role owns the schema and is used only by `migrate`.
+- The **migration** role owns the schema and is used only by the operator commands `migrate` and `restore`, never by `serve`.
 - The **application** role used by `serve` may insert into the event tables but not update, delete or truncate them, which permissions and triggers both enforce. It owns nothing, cannot run DDL and cannot read the erasure log.
 - The **retention** role is the only role that may delete evidence.
 - The **backup** role reads every table and sequence and changes nothing.

@@ -157,7 +157,7 @@ The software is self-hosted. The customer who runs it is responsible for the dep
 
 - TLS in front of the server, normally through a reverse proxy
 - the database server: access control, network exposure, patching and disk encryption
-- keeping the master key and the backup key apart from the backups, and from each other's storage where possible
+- keeping a spare copy of the master key together with the private backup key, offline and away from the backups and the server: a full restore needs both
 - backups: where they are stored, more than one copy, and how long copies are kept
 - protecting the metrics endpoint and bootstrap secret
 - applying security releases promptly

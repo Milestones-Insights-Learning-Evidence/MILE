@@ -45,7 +45,7 @@ The customer holds every key (DEC32). The software encrypts three things itself:
 
 ### 5. Backup encryption (O61)
 
-Backups are encrypted to a public key in the `age` format (X25519). The server holds only the public key, so it can write backups it cannot read. The private key is needed only for `restore` and `verify-backup`, and the operator keeps it offline, with the master key and away from the backups.
+Backups are encrypted to a public key in the `age` format (X25519). The server holds only the public key, so it can write backups it cannot read. The private key is needed only for `restore` and `verify-backup`, and the operator keeps it offline, with a spare copy of the master key and away from the backups.
 
 A restored database is fully readable only with both the backup private key and the master key. The Phase 7 restore test proves both are needed and that together they are enough.
 
@@ -66,7 +66,7 @@ The `backup` command connects with its own database role, which can read every t
 
 ## Consequences
 
-- Losing the master key makes stored secrets and notebooks unreadable. The install guide says so plainly and tells the operator to keep it with the backup key, not with the backups.
+- Losing the master key makes stored secrets and notebooks unreadable. The install guide says so plainly and tells the operator to keep a spare copy with the private backup key, not with the backups.
 - No key leaves the customer's installation, and no key service is needed, so the design works air-gapped.
 - Token hashes mean a stolen database does not give working sessions or sign-in links.
 - A database restored under a new name needs its connection rights set again (`db/roles.sql` shows the three statements); `pg_dump` does not carry them. The `restore` command does this.
