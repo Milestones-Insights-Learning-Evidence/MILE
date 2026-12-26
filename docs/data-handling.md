@@ -294,6 +294,7 @@ This table is generated from the database schema (`db/inventory_doc.sql`), so it
 | `organisations` | Nobody | - | Kept | - |  |
 | `reason_code_sets` | Nobody | `created_by` | Kept | - | immutable |
 | `reason_codes` | Nobody | - | Kept | - | immutable |
+| `schema_migrations` | Nobody | - | Kept | - | migration versions, file names and checksums |
 | `setting_limits` | Nobody | - | Kept | - | bounds for numeric settings |
 | `settings` | Nobody | `updated_by` | Kept | - | secrets encrypted |
 | `settings_changes` | Nobody | `actor_user_id` | Kept | - | written by trigger; never holds a secret |

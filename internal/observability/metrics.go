@@ -47,6 +47,17 @@ func NewMetrics(version, edition string) *Metrics {
 	return m
 }
 
+// Register adds collectors from other packages, such as the database pool's,
+// to this instance's registry.
+func (m *Metrics) Register(collectors ...prometheus.Collector) error {
+	for _, c := range collectors {
+		if err := m.registry.Register(c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{EnableOpenMetrics: true})
 }

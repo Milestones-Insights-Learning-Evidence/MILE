@@ -13,12 +13,19 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/extension"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/api"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/config"
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/database"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/observability"
 )
+
+// startupTimeout bounds connecting to the database and checking it before
+// serve listens, or before migrate starts. A database that never answers then
+// ends the process with an error, and the supervisor's restart policy retries.
+const startupTimeout = 30 * time.Second
 
 // Name is the product's command name, used in usage text and the version line.
 //
@@ -47,9 +54,9 @@ func Main(options Options) {
 	}
 }
 
-// Run executes one command: serve (the default), version or help. It returns
-// when the command is done, or for serve, when ctx is cancelled and the server
-// has drained. Arguments are never echoed back, so a secret typed by mistake
+// Run executes one command: serve (the default), migrate, version or help. It
+// returns when the command is done, or for serve, when ctx is cancelled and the
+// server has drained. Arguments are never echoed back, so a secret typed by mistake
 // cannot reach a log.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer, options Options) error {
 	version := options.Version
@@ -65,7 +72,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, options O
 		return errors.New("extension: Edition() must return 1 to 32 characters from a-z, 0-9 and '-'")
 	}
 
-	usage := "usage: " + Name + " [serve|version|help]"
+	usage := "usage: " + Name + " [serve|migrate|version|help]"
 	command := "serve"
 	if len(args) > 0 {
 		command = args[0]
@@ -75,11 +82,16 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, options O
 	}
 	switch command {
 	case "help", "-h", "--help":
-		_, err := fmt.Fprintf(stdout, "Usage: %s [serve|version|help]\n\nserve starts the HTTP runtime (default). Database, background work and UI arrive in later phases.\n", Name)
+		_, err := fmt.Fprintf(stdout, "Usage: %s [serve|migrate|version|help]\n\n"+
+			"serve    runs the server (the default). Needs MILE_DATABASE_URL, the application role.\n"+
+			"migrate  brings the database schema up to date. Needs MILE_DATABASE_MIGRATOR_URL, the owner role.\n"+
+			"version  prints the version and edition.\n", Name)
 		return err
 	case "version":
 		_, err := fmt.Fprintf(stdout, "%s %s (%s)\n", Name, version, edition)
 		return err
+	case "migrate":
+		return migrate(ctx, stderr)
 	case "serve":
 		// Continue below.
 	default:
@@ -91,12 +103,23 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, options O
 		return fmt.Errorf("configuration: %w", err)
 	}
 	logger := observability.NewLogger(stderr, cfg.LogLevel)
+	db, err := openDatabase(ctx, cfg, logger)
+	if err != nil {
+		return err
+	}
+	// Runs after Serve returns, so requests still draining keep their connections.
+	defer db.Close()
+	metrics := observability.NewMetrics(version, edition)
+	if err := metrics.Register(db.Collectors()...); err != nil {
+		return fmt.Errorf("register database metrics: %w", err)
+	}
 	handler, err := newHandler(api.Options{
 		Logger:       logger,
-		Metrics:      observability.NewMetrics(version, edition),
+		Metrics:      metrics,
 		MetricsToken: cfg.MetricsToken,
 		MaxBodyBytes: cfg.MaxBodyBytes,
 		Extension:    bridge,
+		Ready:        db.Ping,
 	})
 	if err != nil {
 		return err
@@ -106,8 +129,55 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, options O
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	logger.Info("HTTP runtime listening", "address", listener.Addr().String(), "edition", edition, "version", version, "readiness_scope", "http-runtime")
+	logger.Info("HTTP runtime listening", "address", listener.Addr().String(), "edition", edition, "version", version, "readiness_scope", "database")
 	return api.Serve(ctx, server, listener, cfg.ShutdownTimeout, handler.BeginShutdown, logger)
+}
+
+// openDatabase connects as the application role and refuses to continue unless
+// the connection really is that role and the schema matches this build.
+func openDatabase(ctx context.Context, cfg config.Config, logger *slog.Logger) (*database.DB, error) {
+	startCtx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	db, err := database.Open(startCtx, cfg.DatabaseURL, database.PoolOptions{MaxConns: cfg.DatabaseMaxConns})
+	if err != nil {
+		return nil, err
+	}
+	role, err := database.InspectRole(startCtx, db.Pool())
+	if err == nil {
+		err = database.CheckRuntimeRole(role)
+	}
+	if err == nil {
+		err = database.CheckSchema(startCtx, db.Pool())
+	}
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	logger.Info("database connected", "role", role.User, "server_version", role.ServerVersion, "max_connections", cfg.DatabaseMaxConns)
+	return db, nil
+}
+
+// migrate applies pending schema migrations as the owner role. It reads only
+// its own settings, so the server's HTTP settings cannot stop it.
+func migrate(ctx context.Context, stderr io.Writer) error {
+	cfg, err := config.LoadMigrate()
+	if err != nil {
+		return fmt.Errorf("configuration: %w", err)
+	}
+	logger := observability.NewLogger(stderr, cfg.LogLevel)
+	connectCtx, cancel := context.WithTimeout(ctx, startupTimeout)
+	conn, err := database.Connect(connectCtx, cfg.DatabaseURL)
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer conn.Close(context.WithoutCancel(ctx))
+	version, applied, err := database.Migrate(ctx, conn, logger)
+	if err != nil {
+		return err
+	}
+	logger.Info("schema up to date", "version", version, "applied", applied)
+	return nil
 }
 
 // newHandler builds the HTTP handler. http.ServeMux panics when two routes

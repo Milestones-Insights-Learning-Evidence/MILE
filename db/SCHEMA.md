@@ -1,23 +1,25 @@
 # Phase 2 schema
 
-Seven migrations create 39 tables and 5 views on PostgreSQL. They implement implementation plan v4.0 Phase 2, ADR-07 and ADR-08, and the data inventory of the Data Handling and Integrity document. The `data_inventory` table holds the same inventory, and the tests fail if a table or a column pointing at a person is missing from it.
+Seven migrations create 40 tables and 5 views on PostgreSQL: 39 for the product and `schema_migrations`, the migration history. They live in `internal/database/migrations/`, are embedded in the `mile` binary and are applied by `mile migrate`. They implement implementation plan v4.0 Phase 2, ADR-07 and ADR-08, and the data inventory of the Data Handling and Integrity document. The `data_inventory` table holds the same inventory, and the tests fail if a table or a column pointing at a person is missing from it.
 
-Status, 15 November 2026: applied, rolled back and reapplied on PostgreSQL 16.15, with the roles created by an admin that is not a superuser. The 133 tests in `db/test/schema_test.sh` pass under the real application, retention and backup roles. They include two concurrency cases and a dump-and-restore round trip. PostgreSQL 15 and 17 still need a run in CI (O62). The migrations do not enter the repository until the Phase 0 gate passes (O30).
+Status, 20 December 2026: applied, rolled back and reapplied on PostgreSQL 16.16, 17.12, 18.7 and 19.0, with the roles created by an admin that is not a superuser. On each version the 133 tests in `db/test/schema_test.sh` pass under the real application, retention and backup roles. They include two concurrency cases and a dump-and-restore round trip. First run on 16.15 on 15 November; these runs were local, and CI runs the same matrix on every pull request (O62).
 
 ## Layout
 
 | File | Contents |
 | --- | --- |
 | `db/roles.sql` | Run once by the operator: three group roles, four login roles, the database and who may connect to it |
-| `0001_foundation` | Role check, enum types, the database-clock, append-only and no-truncate trigger functions, helpers for later migrations |
+| `0001_foundation` | Role check, enum types, the database-clock, append-only and no-truncate trigger functions, helpers for later migrations, the migration history |
 | `0002_structure` | Installation, organisation, departments, users, cohorts, checkpoints, memberships, mentor history |
 | `0003_workflow` | Workflow definitions, immutable versions and columns, column maps, boards, board-version history |
 | `0004_reasons` | Reason code sets and codes, with the seven seeded defaults (DEC41) |
 | `0005_tasks_and_ledger` | Skill tags, tasks, tag history, text-edit records, assignments, transitions, reasons, confirmations, undo links, blocks and approvals, scope changes, closures |
 | `0006_operations` | Settings with limits and a change log written by the database, the audited events, audit log, erasure log, jobs, outbox, idempotency keys, data inventory |
-| `0007_guards_and_grants` | Append-only, erasure-log and no-truncate triggers; grants for the runtime, retention and backup roles |
+| `0007_guards_and_grants` | Append-only, erasure-log, migration-history and no-truncate triggers; grants for the runtime, retention and backup roles |
 
-Each `.up.sql` has a `.down.sql` for development rollback. Each migration runs in one transaction.
+Each `.up.sql` has a `.down.sql` for development rollback; only the `.up.sql` files are embedded, so a release never runs a rollback.
+
+`mile migrate` connects as `mile_migrator` and refuses a superuser or any role that does not own the database, because the objects a migration creates belong to the role that runs it. It holds a PostgreSQL advisory lock while it runs, so two runs started together apply each migration once. Each migration runs in one transaction with its row in `schema_migrations`, which records the file's SHA-256. The runner refuses to continue if an applied file has changed, or if the database holds a version the binary does not know. `mile serve` refuses to start until the schema matches its build.
 
 ## How the core tables relate
 
@@ -98,6 +100,7 @@ The database cannot know the version a client expected, so step 2's `WHERE versi
 | Numeric settings stay inside limits; retention is 1 to 120 months; settings are never removed | Trigger and `setting_limits` | DEC22, DEC62, O64 |
 | An audit entry uses a defined action; an IP address only on sign-in entries | Foreign key to `audit_actions`, check | DEC71 |
 | Job payloads hold identifiers and codes, not names, emails or sentences | Check on the payload's shape | DEC64 |
+| The migration history cannot change, by its owner either | Trigger | Plan Phase 2 |
 
 ## What stays with the application
 
@@ -105,7 +108,7 @@ The database cannot know the version a client expected, so step 2's `WHERE versi
 - Roles: who is a mentor of whom at the time of an action, the department administrator's fallback after 5 working days, and everything in the permissions matrix (Phase 3). The database only knows who a task's own intern is.
 - Local dates and working days. The database stores UTC and does no time-zone arithmetic; the server uses its embedded time-zone data.
 - Refusing to write events for a membership that has ended.
-- Refusing to start as a privileged database role.
+- Refusing to start as a privileged database role: `serve` asks the database who it is connected as, and refuses a superuser, an owner of the database or of any table, and a member of `mile_retention` or `mile_backup` (`internal/database`).
 - An edit or scope marker with no change behind it. The database guarantees the other direction: no change without its event.
 
 ## Known limits
@@ -116,13 +119,15 @@ The database cannot know the version a client expected, so step 2's `WHERE versi
 
 ## Run the tests
 
+Against any server:
+
 ```sh
 psql -v migrator_password=... -v app_password=... -v retention_password=... -v backup_password=... -f db/roles.sql   # as an admin with CREATEROLE, CREATEDB
-for f in db/migrations/*.up.sql; do psql -U mile_migrator -d mile --single-transaction -v ON_ERROR_STOP=1 -f "$f"; done
+MILE_DATABASE_MIGRATOR_URL=postgres://mile_migrator:...@host/mile mile migrate
 PGADMIN=postgres db/test/schema_test.sh
 ```
 
-In Phase 2 the Go migration runner replaces the loop (embedded migrations with an advisory lock), and these tests move into the Go integration suite, run against every supported PostgreSQL version.
+With the development database, `make db-up`, `make migrate` and `make schema-test` do the same; `make test-db` runs the Go database tests. CI runs both on PostgreSQL 16, 17, 18 and 19. The shell tests move into the Go integration suite during Phase 2.
 
 ## A later migration that adds a table
 

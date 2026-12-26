@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -90,5 +91,51 @@ func TestRouteConflictIsAStartupErrorNotAPanic(t *testing.T) {
 	options.Extension = stubBridge{edition: "extra", pattern: "GET /extra"}
 	if _, err := newHandler(options); err != nil {
 		t.Fatalf("a route that does not conflict must register: %v", err)
+	}
+}
+
+// unsetenv removes an environment variable for the rest of the test and
+// restores it afterwards, so these tests pass where a database is configured.
+func unsetenv(t *testing.T, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		t.Setenv(name, "") // records the old value for restoring
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestHelpListsEveryCommand(t *testing.T) {
+	var out bytes.Buffer
+	if err := Run(context.Background(), []string{"help"}, &out, io.Discard, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"serve", "migrate", "version", "MILE_DATABASE_URL", "MILE_DATABASE_MIGRATOR_URL"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("help does not mention %s:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestMigrateRequiresTheMigratorURL(t *testing.T) {
+	unsetenv(t, "MILE_DATABASE_MIGRATOR_URL", "MILE_DATABASE_MIGRATOR_URL_FILE")
+	// The application role's URL must not be used instead.
+	t.Setenv("MILE_DATABASE_URL", "postgres://mile_app:secret@127.0.0.1:1/mile")
+	err := Run(context.Background(), []string{"migrate"}, io.Discard, io.Discard, Options{})
+	if err == nil || !strings.Contains(err.Error(), "configuration") ||
+		!strings.Contains(err.Error(), "MILE_DATABASE_MIGRATOR_URL or MILE_DATABASE_MIGRATOR_URL_FILE is required") ||
+		!strings.Contains(err.Error(), "mile_migrator") {
+		t.Fatalf("err = %v; want a configuration error naming MILE_DATABASE_MIGRATOR_URL", err)
+	}
+}
+
+func TestServeRequiresTheDatabaseURL(t *testing.T) {
+	unsetenv(t, "MILE_DATABASE_URL", "MILE_DATABASE_URL_FILE")
+	err := Run(context.Background(), []string{"serve"}, io.Discard, io.Discard, Options{})
+	if err == nil || !strings.Contains(err.Error(), "configuration") ||
+		!strings.Contains(err.Error(), "MILE_DATABASE_URL or MILE_DATABASE_URL_FILE is required") ||
+		!strings.Contains(err.Error(), "mile_app") {
+		t.Fatalf("err = %v; want a configuration error naming MILE_DATABASE_URL", err)
 	}
 }

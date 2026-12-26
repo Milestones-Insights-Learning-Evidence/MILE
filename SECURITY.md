@@ -98,16 +98,16 @@ This section states the design so that reviewers and operators know what to expe
 
 ### Database
 
-The schema below has been written and tested on PostgreSQL 16, outside this repository. It enters the repository in Phase 2.
+The schema is in `internal/database/migrations/`, described in `db/SCHEMA.md`. CI tests it on every supported PostgreSQL version: 16, 17, 18 and 19.
 
 | Control | Status |
 | --- | --- |
-| Four database roles: migration, application, retention and a read-only backup role. Nothing needs superuser rights. | Built and tested (outside the repository) |
-| The movement history is append-only for the application role: update, delete and `TRUNCATE` are refused by permissions and triggers. | Built and tested (outside the repository) |
-| Only the retention role can delete evidence. The database writes an erasure-log entry for every such delete and refuses a delete with no declared run. The log holds identifiers and times only and cannot be changed. | Built and tested (outside the repository) |
-| Settings changes are logged by the database, never with a secret value. | Built and tested (outside the repository) |
-| Background job payloads may hold identifiers and codes only; the database rejects names, email addresses and free text. | Built and tested (outside the repository) |
-| The server refuses to start when connected as the migration role, a table owner or a superuser. | Designed |
+| Four database roles: migration, application, retention and a read-only backup role. Nothing needs superuser rights. | Schema built and tested (Phase 2) |
+| The movement history is append-only for the application role: update, delete and `TRUNCATE` are refused by permissions and triggers. | Schema built and tested (Phase 2) |
+| Only the retention role can delete evidence. The database writes an erasure-log entry for every such delete and refuses a delete with no declared run. The log holds identifiers and times only and cannot be changed. | Schema built and tested (Phase 2) |
+| Settings changes are logged by the database, never with a secret value. | Schema built and tested (Phase 2) |
+| Background job payloads may hold identifiers and codes only; the database rejects names, email addresses and free text. | Schema built and tested (Phase 2) |
+| The server refuses to start when its database connection is a superuser, owns the database or any table (the migration role), or is a member of the retention or backup roles, or when the schema does not match its build. | Built and tested (Phase 2) |
 
 ### Accounts and access
 
@@ -128,7 +128,7 @@ The software encrypts three things itself: secrets stored in the database, noteb
 | Stored secrets (mail, Slack, identity provider) encrypted with AES-256-GCM under keys derived from an operator-supplied master key. They are never returned by the API after saving and never appear in exports, logs or the support bundle. | Designed |
 | Once an encrypted value exists, the server refuses to start without the correct master key. | Designed |
 | Notebook notes encrypted at rest, with their key wrapped by the master key. | Designed |
-| Backups encrypted. The current proposal is a public key, so a server can write backups it cannot read. | Designed; key type under review |
+| Backups encrypted to a public key, so a server can write backups it cannot read. | Designed |
 | A restore replays the erasure log, revokes every session and unused sign-in link, and cancels messages waiting in the backup, before access reopens. | Designed |
 
 ### Messages and logs
