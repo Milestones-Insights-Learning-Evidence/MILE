@@ -1,6 +1,6 @@
 # ADR-08: Secrets and keys
 
-- Status: Accepted, 15 November 2026, except section 5 (proposed, O61). Revised the same day after the schema audit.
+- Status: Accepted, 15 November 2026. Revised the same day after the schema audit. Sections 5 and 6 were proposals until the owner confirmed them on 20 December 2026 (O61, O66).
 - Decisions: DEC33, DEC42, DEC60, DEC65, DEC73, DEC74, DEC75
 - Plan: implementation plan v4.0, section 6.5; needed before the Phase 2 schema
 
@@ -43,17 +43,17 @@ The customer holds every key (DEC32). The software encrypts three things itself:
 - Exports, logs, the audit log, the settings change log and the support bundle never contain a secret (DEC73). The settings change log is written by the database and records only that a secret changed.
 - The erasure log and the job and outbox payloads hold identifiers only (DEC64). For job payloads the database enforces the shape: a name, an email address or a sentence does not fit.
 
-### 5. Backup encryption (proposed, O61)
+### 5. Backup encryption (O61)
 
 Backups are encrypted to a public key in the `age` format (X25519). The server holds only the public key, so it can write backups it cannot read. The private key is needed only for `restore` and `verify-backup`, and the operator keeps it offline, with the master key and away from the backups.
 
 A restored database is fully readable only with both the backup private key and the master key. The Phase 7 restore test proves both are needed and that together they are enough.
 
-The alternative is a symmetric key given to the `backup` command (plan v3.2 as written). It is simpler, but a stolen server then also yields the means to read every backup.
+The rejected alternative was a symmetric key given to the `backup` command (plan v3.2 as written). It is simpler, but a stolen server then also yields the means to read every backup.
 
 Dependency: `filippo.io/age` (BSD-3-Clause), to be added to the dependency inventory.
 
-### 6. The backup role (proposed, O66)
+### 6. The backup role (O66)
 
 The `backup` command connects with its own database role, which can read every table and sequence and change nothing. The application role cannot take a backup, because it cannot read the erasure log. The retention role is not used for backups, because it can delete evidence.
 

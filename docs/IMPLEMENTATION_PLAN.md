@@ -1,8 +1,8 @@
 # MILE - Production Implementation Plan
 
 Version: 4.1
-Updated: 2026-11-21
-Status: The design for Phase 2 is ahead of the code. ADR-07 and ADR-08 are written, and the Phase 2 schema is drafted and tested on PostgreSQL 16. CI runs and passes. None of the Phase 2 work is in the repository yet: it enters after the rest of the Phase 0 gate. Phase 0 and Phase 1 remain reopened for re-verification.
+Updated: 2026-12-20
+Status: Phase 0 and Phase 1 are merged and CI passes (`docs/gates/`). Phase 2 is next. Its design is ahead of the code: ADR-07 and ADR-08 are written, the schema is drafted and tested on PostgreSQL 16 to 19, and its open questions (O59 to O66) were answered on 20 December 2026.
 
 > **Naming.** The product is MILE (Milestones, Insight, Learning & Evidence). It replaces MOAJ (DEC83). Phase 0 renames everything that still says MOAJ, in one change. The Phase 2 schema already uses the `mile` prefix. This plan writes subcommands without the binary name.
 
@@ -26,25 +26,25 @@ Do not silently resolve conflicts by mixing incompatible requirements. Record th
 
 | Item | State | Next step |
 | --- | --- | --- |
-| Phase 0, foundation | Reopened. CI runs and passes (DEC84). Fixes F1 to F12, the rename to MILE and the document updates are outstanding. | Do it now (O30). |
-| Phase 1, HTTP runtime | Reopened for re-verification in CI. | After Phase 0. |
-| Phase 2, persistence | Design done: data inventory, secrets inventory, ADR-07, ADR-08, seven migrations with 39 tables, 133 tests passing on PostgreSQL 16. Not in the repository. The threat model is not written. | Enters the repository after the Phase 0 gate. |
+| Phase 0, foundation | Merged 11 December 2026; CI passes. The comparison with decisions workbook v9 remains (`docs/gates/phase-0.md`). | Finish the comparison. |
+| Phase 1, HTTP runtime | Re-verified and merged 16 December 2026; CI passes (`docs/gates/phase-1.md`). | None. |
+| Phase 2, persistence | In progress on `feat/p2-persistence`. Done: the migrations in the repository (40 tables with the migration history), `mile migrate`, the application role's pool with the start-up role and schema checks, transactions with retry, pool metrics, database readiness, the development database, CI on PostgreSQL 16 to 19, and a threat model draft. | sqlc and the first queries; the shell schema tests moved into Go; the threat model's open questions. |
 | Phases 3 to 10 | Not started. | |
 | Validation track | Not started. | Start with Phase 2. |
 
 | Document | State |
 | --- | --- |
-| ADR-01, ADR-02 | Need corrections (Phase 0). |
-| ADR-03 | Needs a rewrite (Phase 0). |
-| ADR-04, ADR-05, ADR-06 | To write (Phase 0). |
-| ADR-07, boards, columns and moves | Accepted 15 November. Seven of its rules and one question await confirmation (O60, O63). |
-| ADR-08, secrets and keys | Accepted 15 November. The backup key and the backup role are proposals (O61, O66). |
+| ADR-01, ADR-02 | Corrected (Phase 0). |
+| ADR-03 | Rewritten (Phase 0). |
+| ADR-04, ADR-05, ADR-06 | Written (Phase 0). |
+| ADR-07, boards, columns and moves | Accepted 15 November. Its seven gap-filling rules were confirmed on 20 December (O60), and forward undo on 5 December (O63). |
+| ADR-08, secrets and keys | Accepted 15 November. The public backup key and the backup role were confirmed on 20 December (O61, O66). |
 | Data Handling and Integrity | Draft 0.1, with the data inventory. Final version in Phase 7. |
 | `db/SCHEMA.md` | Current with the migrations. |
-| Threat model | Not written (O18). Due in Phase 2. |
+| Threat model | Draft of 23 December 2026 (`docs/threat-model.md`), with open questions TM-1 to TM-16. Updated in Phase 8 (O18). |
 | Permissions matrix | Phase 3. DEC68 is its starting point. |
 
-Eight points await confirmation (O59 to O66). The design already assumes the recommended answer to each, and four of them would change the schema if answered differently. They are listed first in section 10.
+The eight points O59 to O66 are answered. Each took the recommended answer, which the design already assumed, except that O62 adds PostgreSQL 19 to the supported versions. Section 10 lists them.
 
 ## 3. Product rules
 
@@ -77,7 +77,7 @@ ADR-07 holds the full rules.
 | Blocked cards | Blocking is a flag on the card with a start and an end, not a column, so it never looks like a backward move (DEC49). Setting it needs a free-text note. A block set by an intern counts as excluded time only after a mentor approves it, under the confirmation rules. One set by a mentor or administrator is approved when set (DEC69). |
 | Scope changes | A mentor or administrator marks them on a task. No note (DEC38, DEC66). |
 | Abandoned tasks | A mentor or administrator closes a task with a required note. It is never deleted and is left out of the completed count (DEC81). |
-| To confirm | Seven further ADR-07 rules (O60), and whether a forward move can be undone (O63). |
+| Confirmed | Seven further ADR-07 rules (O60), and the undo of a forward move while it is the task's latest change (O63). |
 
 ### 3.3 Reasons, confirmation and undo
 
@@ -174,7 +174,7 @@ Retention cannot be switched off and is always finite (DEC22, DEC62). The clock 
 | Data | During retention | At expiry |
 | --- | --- | --- |
 | Working evidence: assignments, transitions, reasons, confirmations, undo links, block events and approvals, scope changes, closures, tag and edit history, task text, comments, notebooks, 1-on-1 agendas | Restricted personnel evidence. Task text and notes are treated as potentially identifying; minimise collection. | Erased 12 months after the membership ends, in dependency order. The customer sets 1 to 120 months (DEC62). |
-| Review record: frozen reviews, amendments, assessments, self-appraisals, the recommendation | Restricted | Erased after its own period of 1 to 120 months; the default is open (O59). A frozen review keeps its copy of task text until then (DEC62). |
+| Review record: frozen reviews, amendments, assessments, self-appraisals, the recommendation | Restricted | Erased after its own period of 1 to 120 months; the default is 12 months (O59). A frozen review keeps its copy of task text until then (DEC62). |
 | Membership | The subject of all evidence | Deleted with the last record that points to it. |
 | Intern account | May serve several active memberships | Erased when the last of that person's records expires. Never erased because one cohort expires (DEC62). |
 | Mentor or administrator account | | Erased 12 months after deactivation. Records they wrote stay with the person they are about, with the author link emptied (DEC61, DEC62). |
@@ -199,7 +199,7 @@ Retention cannot be switched off and is always finite (DEC22, DEC62). The clock 
 ### 4.5 Backups and restore
 
 - Commands: `backup`, `restore` and `verify-backup`. A backup is an encrypted dump written to a folder the administrator chooses, with a stated lifetime and pruning. Backups can run on a schedule inside the server. An automatic backup is taken before every migration. S3-compatible storage comes in Phase 10 (DEC33, DEC54).
-- The `backup` command connects with a read-only backup role (O66). The backup key follows ADR-08 (O61).
+- The `backup` command connects with a read-only backup role (O66). The backup key is a public key, as ADR-08 sets out (O61).
 - A copy of the erasure log goes to the backup folder at every retention run and every backup (DEC60).
 - A restore needs the backup key, and the restored database is fully readable only with the master key as well. Before service reopens, the restore replays the erasure log, revokes every session and unused sign-in link, cancels messages that were waiting in the dump, re-plans scheduled work and sets the database's connection rights again (DEC65).
 - The replay covers every entry, not only entries newer than the dump. Identifiers are never reused, so a replay is always safe, and a time filter can miss an erasure whose transaction was still open when the dump was taken. This corrects DEC60 (O65).
@@ -207,7 +207,7 @@ Retention cannot be switched off and is always finite (DEC22, DEC62). The clock 
 
 ### 4.6 Database roles
 
-Use separate migration, application, retention and backup database roles. Triggers and permissions must stop the normal application role bypassing append-only rules, including by `TRUNCATE` and DDL. `serve` refuses to start when connected as the migration role, an owner or a superuser. Nothing needs superuser rights, so a managed PostgreSQL service works. `db/roles.sql` creates the roles. Supported PostgreSQL versions are stated and tested in CI (O62).
+Use separate migration, application, retention and backup database roles. Triggers and permissions must stop the normal application role bypassing append-only rules, including by `TRUNCATE` and DDL. `serve` refuses to start when connected as the migration role, an owner or a superuser. Nothing needs superuser rights, so a managed PostgreSQL service works. `db/roles.sql` creates the roles. The supported PostgreSQL versions are 16, 17, 18 and 19, each tested in CI (O62). A newer major version is added once CI passes on it.
 
 ## 5. Workflow and evidence contract
 
@@ -316,7 +316,7 @@ ADR-08 holds the inventory and the rules. Keep it current: every new secret is a
 - The master key, supplied by the operator, encrypts every secret stored in the database and wraps the notebook key. Once an encrypted value exists, `serve` refuses to start without it. Losing it makes encrypted settings and notebooks unreadable; the install guide says so plainly and tells the operator to keep it with the backup key, not with the backups.
 - Mail, Slack and identity-provider secrets are never returned by the API after saving, and are left out of exports, logs, the settings change log and the support bundle.
 - Session, invitation and reset tokens are stored as hashes. Rotating the session and CSRF secrets ends sessions safely.
-- The backup key is kept apart from the backup folder. A restored database is fully readable only with this key and the master key, and the restore test proves both are needed and sufficient. ADR-08 proposes a public key, so that the server can write backups it cannot read (O61).
+- The backup key is kept apart from the backup folder. A restored database is fully readable only with this key and the master key, and the restore test proves both are needed and sufficient. The backup key is a public key, so the server can write backups it cannot read (ADR-08, O61).
 - The Enterprise licence signing key stays offline and never on a build server.
 
 ### 6.6 Database design rules
@@ -375,7 +375,7 @@ Depends on: Phase 0.
 
 Outcome: trustworthy data foundations that already record what later phases need.
 
-Done in design and tested on PostgreSQL 16, outside the repository:
+Done in design and tested on PostgreSQL 16, 17, 18 and 19, outside the repository:
 
 - The data inventory: every table, including those planned for later phases, who may see each row, who owns its retention, and the erasure order. It lives in the Data Handling document and in the `data_inventory` table.
 - The secrets inventory (ADR-08), a first draft of the Data Handling and Integrity document and the list of outbound destinations (section 4.1).
@@ -387,16 +387,16 @@ Done in design and tested on PostgreSQL 16, outside the repository:
 Remaining work:
 
 - Write the threat model from the inventory (DEC45, O18).
-- After the Phase 0 gate, bring the migrations into the repository. Implement embedded migrations with an advisory lock, SQLc/pgx adapters, pool limits and transaction interfaces.
+- After the Phase 0 gate, bring the migrations into the repository. Implement embedded migrations with an advisory lock, SQLc/pgx adapters, a connection pool and transaction interfaces. The pool's maximum is configurable with a provisional default; its final sizing is a Phase 8 item.
 - Implement the write order of `db/SCHEMA.md` in the transaction layer, with a retry on deadlock and serialization failure.
 - `serve` refuses to start when connected as the migration role, an owner or a superuser.
-- State the supported PostgreSQL versions (O62) and run the integration tests against each. Use nothing that needs superuser rights.
-- Move the schema tests into real PostgreSQL integration tests in Go; add database metrics; provide a development database bound to localhost.
+- Run the integration tests in CI against every supported PostgreSQL version: 16, 17, 18 and 19 (O62). The development database uses the newest. Use nothing that needs superuser rights.
+- Move the schema tests into real PostgreSQL integration tests in Go; add database metrics, including the pool's in-use, idle and waiting counts, which Phase 8 uses to size it; provide a development database bound to localhost.
 - Tables for comments (DEC56), notifications and notebooks arrive with their features (D6) and are already listed in the data inventory. Nothing stores file attachments (DEC56).
 
 Gate: migrations apply on a clean database; development rollback and reapply works; append-only and scoping tests pass under the real runtime role; editing a reason code creates a new version and leaves recorded events unchanged; block and scope-change times can be stored and read back; the schema supports the planned erasure order; every table is in the data inventory; a dump taken by the backup role restores cleanly; the data inventory, threat model and secrets inventory are written; the tests pass on every supported PostgreSQL version; `serve` refuses a privileged database role.
 
-Depends on: Phase 0 (ADR-04, ADR-05), Phase 1, ADR-07 and ADR-08. The schema is final once O60, O63, O64 and O66 are answered.
+Depends on: Phase 0 (ADR-04, ADR-05), Phase 1, ADR-07 and ADR-08. The questions that shape the schema (O60, O63, O64, O66) are answered.
 
 ### Phase 3 - Authentication and first-run setup - size L
 
@@ -493,13 +493,13 @@ Outcome: retention, backup and restore are implemented and tested, and the data-
 
 Work:
 
-- Finalise retention anchors, including early departures and multiple memberships, and the review-record default (O59).
+- Finalise retention anchors, including early departures and multiple memberships. The review record's default period is 12 months (O59).
 - Configurable retention with its two periods, aggregate privacy rules, restricted erasure, non-identifying audit records, retries and checkpoints.
 - Export of everything held about one person, and erasure of one person on request before expiry, through the same restricted process (DEC7), started by an HR administrator in the application or by a system administrator from the command line (DEC67).
 - Legal hold: suspend erasure for named people or cohorts, with an audit entry when placed and when lifted. Enforce it in the database, at the same delete triggers that write the erasure log.
 - Apply retention across tasks, events, reasons, notebooks, reviews, memberships, accounts, jobs, outbox and logs according to the data inventory, and expire the audit log after 12 months (DEC57).
 - Coordinate erasure with background work so nothing recreates expired evidence.
-- `backup`, `restore` and `verify-backup`: an encrypted dump written to a folder the administrator chooses, with a stated lifetime, taken through the backup role (O66). Key handling follows ADR-08 (O61). Backups can run on a schedule inside the server, and backups past their lifetime are pruned. The operator guide says: not on the database server, key stored apart from the backups, more than one copy (DEC33).
+- `backup`, `restore` and `verify-backup`: an encrypted dump written to a folder the administrator chooses, with a stated lifetime, taken through the backup role (O66). Key handling follows ADR-08: backups are encrypted to a public key (O61). Backups can run on a schedule inside the server, and backups past their lifetime are pruned. The operator guide says: not on the database server, key stored apart from the backups, more than one copy (DEC33).
 - The copy of the erasure log in the backup folder at every retention run and every backup (DEC60).
 - Restore as in section 4.5, all before normal access resumes: the full erasure-log replay (O65), revoked sessions and links, cancelled waiting messages, re-planned scheduled work, and connection rights set again (DEC65).
 - An egress test: the full test suite passes with all outbound traffic blocked, extending the Phase 1 job, and the interface makes no third-party request.
@@ -524,6 +524,7 @@ Work:
 - Finish dashboard provisioning, scrape examples, alert rules and runbooks; test with a real Prometheus and Grafana.
 - Test backup and restore, migrations, recovery guidance and upgrades.
 - Write the size, memory, install-time and capacity targets into this plan, taken from the specifications. Define and run a capacity test; report results and bottlenecks. Resolve any target that is infeasible.
+- Size the database connections from the capacity test and the pool metrics: the request pool, the share kept for background workers, the connection held for LISTEN/NOTIFY, the retention role's pool, and what `migrate` and `backup` need. Set the defaults, document the total against PostgreSQL's `max_connections`, and define what a request does when no connection is free. Deferred from Phase 2 by the owner on 20 December 2026, once every user of a connection is known.
 - Updated threat model and the operator hardening guide; a documentation site built from `docs/`.
 - `support-bundle`: a redacted diagnostic file (version, configuration without secrets, migration state, job and outbox statistics), with a test that it holds no personal content. It only writes a local file. Support itself is by email (DEC73).
 - Project files for a public repository: code of conduct, issue and pull-request templates, changelog, public roadmap, and a versioning policy that says which upgrade paths are supported and which versions receive security fixes.
@@ -630,24 +631,24 @@ Depends on: Phase 8; Enterprise items on Phase 9.
 
 ## 10. Open items
 
-To confirm. Each has a recommended answer that the design already assumes. A different answer to O60, O63, O64 or O66 changes the schema; O59 changes one seeded setting; O61, O62 and O65 change ADR-08, the CI matrix and the restore procedure.
+Answered by the owner: O63 on 5 December 2026, the rest on 20 December 2026. Each took the recommended answer, except that O62 adds PostgreSQL 19.
 
-| ID | Question | Recommended answer |
+| ID | Question | Answer |
 | --- | --- | --- |
 | O59 | The default period for the review record | 12 months, the same as working evidence. It is a setting. |
-| O60 | Seven ADR-07 rules chosen to fill gaps (ADR-07 section 13) | Accept all seven. |
+| O60 | Seven ADR-07 rules chosen to fill gaps (ADR-07 section 13) | All seven accepted. |
 | O61 | Backup encryption with a public key, or a shared key | Public key: a stolen server cannot read old backups. |
-| O62 | Supported PostgreSQL versions | 16, 17 and 18, plus each newer major version once CI passes on it. Only 16 is tested so far. Version 15 leaves community support in November 2027, so it is not worth starting on. |
+| O62 | Supported PostgreSQL versions | 16, 17, 18 and 19, plus each newer major version once CI passes on it. All four pass the schema tests locally; CI runs them in Phase 2. Version 15 leaves community support in November 2027, so it is not worth starting on. |
 | O63 | May the mover undo a forward move inside the window? | Yes. It is the cheapest fix for a slip, and both events are kept. |
-| O64 | Limits added by the schema audit: a cohort of at most five years, a membership that cannot end after its cohort, an undo window of at most one hour, ranges for the other numeric settings | Accept. They close ways around finite retention and the undo rule. |
-| O65 | Restore replays the whole erasure log, not only entries newer than the dump | Accept. It corrects DEC60. |
-| O66 | A fourth, read-only database role for backups | Accept. No existing role can take a backup safely. |
+| O64 | Limits added by the schema audit: a cohort of at most five years, a membership that cannot end after its cohort, an undo window of at most one hour, ranges for the other numeric settings | Accepted. They close ways around finite retention and the undo rule. |
+| O65 | Restore replays the whole erasure log, not only entries newer than the dump | Accepted. It corrects DEC60. |
+| O66 | A fourth, read-only database role for backups | Accepted. No existing role can take a backup safely. |
 
 Other open items.
 
 | ID | Question | Needed by |
 | --- | --- | --- |
-| O30 | Phase 0: the repository fixes, the rename to MILE and the document updates (CI already passes) | Now |
+| O30 | Phase 0: the comparison of the documents with decisions workbook v9; the repository work is merged | Now |
 | O18 | Threat model and operator hardening guide | Phase 2 (threat model); Phase 8 (guide) |
 | O2 | Adoption test: 10 interviews and a paper prototype with 5 mentor and intern pairs | Before the Phase 4 UI is final |
 | O31 | The other two prompt triggers (a task overrunning three times its time allowance; a third blocked entry in seven days): keep, change or drop. Recommendation: same rule as backward moves, built in Phase 5. | Phase 5 |
@@ -659,10 +660,8 @@ Other open items.
 
 ## 11. Next implementation step
 
-1. Answer O59 to O66. The schema is final once O60, O63, O64 and O66 are settled.
-2. Phase 0: the repository fixes, the rename to MILE, the removal of Valkey, and the document changes listed above, including ADR-04 to ADR-06.
-3. Phase 1: re-verify in CI.
-4. Phase 2: write the threat model, bring the migrations into the repository and build the persistence layer on them.
+1. Phase 2: write the threat model, bring the migrations into the repository and build the persistence layer on them.
+2. Phase 0: finish the comparison of the documents with decisions workbook v9.
 
 Start the validation track at the same time as Phase 2.
 

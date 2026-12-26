@@ -121,3 +121,23 @@ The Phase 1 work items of plan v4.1. Gate evidence: [`docs/gates/phase-1.md`](ga
 | Tests with no network | CI job `Tests With Outbound Traffic Blocked`: modules are downloaded first, then the tests run in a container with no network but loopback. The job fails if the network is reachable, so it cannot pass by accident. |
 | CI lint | An unused loop variable removed from the monitoring job (`actionlint`). |
 | Documents | README (running in a container), CONTRIBUTING (the CI checks), `docs/operations/monitoring.md` (listening address, token file owner, stop grace period, version build argument). |
+
+---
+
+## Phase 2 open questions answered - 2026-12-20
+
+The owner answered O59 to O66 (O63 on 5 December). Each took the recommended answer, so the schema does not change.
+
+| Item | Answer | Where recorded |
+| --- | --- | --- |
+| O59 | The review record is kept 12 months by default, like working evidence. | Plan 4.3, ADR-02, migration 0006 |
+| O60 | The seven gap-filling rules of ADR-07 section 13 are confirmed. | Plan 3.2, ADR-07 |
+| O61 | Backups are encrypted to a public key. | Plan 4.5 and 6.5, ADR-08, `SECURITY.md` |
+| O62 | **Supported PostgreSQL versions: 16, 17, 18 and 19**, each tested in CI. 19 was added to the recommendation. | Plan 4.6, ADR-01, CONTRIBUTING, `SECURITY.md`, `db/SCHEMA.md` |
+| O64 | Cohort length, membership end, undo window and settings limits are confirmed. | Plan 4.3 |
+| O65 | A restore replays the whole erasure log. | Plan 4.5, ADR-08 |
+| O66 | A fourth, read-only database role takes backups. | Plan 4.6, ADR-02, ADR-08 |
+| Plan status | Sections 2 and 11 now show Phases 0 and 1 merged and Phase 2 next. | Plan |
+| Schema on every supported version | Migrations applied, rolled back and reapplied, and all 133 schema tests passing, on PostgreSQL 16.16, 17.12, 18.7 and 19.0 (local runs; CI follows in Phase 2). | `db/SCHEMA.md` |
+| Connection pool sizing | Deferred to Phase 8, when every user of a connection is known. Phase 2 builds the pool with a configurable maximum and a provisional default, and exports its metrics. | Plan, Phases 2 and 8 |
+| Development database | `deploy/docker-compose.yml` moves from `postgres:16-alpine` to PostgreSQL 19.0 on Alpine 3.25, pinned by digest. | Compose file |

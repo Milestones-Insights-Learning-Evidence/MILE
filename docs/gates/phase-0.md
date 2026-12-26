@@ -76,6 +76,6 @@ CI, `.github/workflows/ci-license-gate.yml`:
 
 ## 5. Open items that belong to the owner
 
-- O59 to O66 (plan section 10), except O63. The schema is final once O60, O64 and O66 are answered.
+- Answered on 20 December 2026: O59 to O66 except O63, each with the recommended answer, and O62 adds PostgreSQL 19 (plan section 10).
 - Answered on 5 December 2026: O63 (a forward move can be undone, only while it is the task's latest change; ADR-04 sections 6 and 9), and the outdated code-set rule of ADR-03 section 6 (refused with a fresh `428`).
 - Confirm the documents against decisions workbook version 9.
