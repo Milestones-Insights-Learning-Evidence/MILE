@@ -137,7 +137,7 @@ MILE encrypts three things itself: stored secrets, notebook notes and backups. E
 | Traffic between browser and server | TLS at your reverse proxy | You |
 | Traffic between server and database | TLS with the database server verified; in production MILE refuses anything weaker unless the database is on the same machine or you accept the risk | You |
 
-Losing the master key makes encrypted settings and notebooks unreadable, and no one can recover them. Keep it with the backup key, not with the backups.
+Losing the master key makes encrypted settings and notebooks unreadable, and no one can recover them. Keep a spare copy with the private backup key, not with the backups.
 
 A private notebook is hidden inside the application. It is not hidden from someone who holds both the database and the master key.
 

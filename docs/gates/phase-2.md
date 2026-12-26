@@ -1,9 +1,10 @@
 # Phase 2 gate record: persistence, schema and transactions
 
 - Plan: `docs/IMPLEMENTATION_PLAN.md` v4.1, section 7, Phase 2
-- Date: 2026-12-26
-- Branches: `feat/p2-persistence` (PR #5, merged as `35cfe98`) and `feat/p2-queries`
-- State: **every gate condition holds in local runs. The gate passes when CI is green on the pull request for `feat/p2-queries`; record its runs in section 3.**
+- Date: 2026-12-26; merged 2026-12-26
+- Branches: `feat/p2-persistence` (PR #5, merged as `35cfe98`) and `feat/p2-queries` (PR #6)
+- Commit: `1db749a`, the merge of PR #6 into `main`
+- State: **passed. Every gate condition holds, and CI is green on the pull request and on `main`.**
 
 ## 1. Work items
 
@@ -61,12 +62,13 @@ CI, `.github/workflows/ci-license-gate.yml`:
 
 | Run | Event | Commit | Result |
 | --- | --- | --- | --- |
-| PR #5 | Pull request | `0a319f3` | All ten jobs passed |
-| To be recorded | Pull request for `feat/p2-queries` | | |
+| [51955347970](https://github.com/Milestones-Insights-Learning-Evidence/MILE/actions/runs/51955347970) | Pull request #5 | `0a319f3` | All ten jobs passed |
+| [51977306674](https://github.com/Milestones-Insights-Learning-Evidence/MILE/actions/runs/51977306674) | Pull request #6 | `6bfa298` | All ten jobs passed, including the 133 schema tests in Go on PostgreSQL 16, 17, 18 and 19 |
+| [52004487797](https://github.com/Milestones-Insights-Learning-Evidence/MILE/actions/runs/52004487797) | Push to `main` | `1db749a` | Passed; the DCO job runs on pull requests only, so it is skipped here |
 
 ## 4. Notes
 
-1. **Open for the owner, before Phase 7.** The documents disagree on two points: whether the master key is kept with the backup key (ADR-08, plan 6.5 and `docs/data-handling.md` say together; `SECURITY.md` section 7 says apart), and whether `mile_migrator` also runs `restore` (`db/roles.sql` says yes; ADR-02 section 4.2 says no). Neither affects Phase 2 code.
+1. **Two disagreements between documents, settled by the owner on 26 December 2026.** A spare master key is kept with the private backup key, away from the backups (`SECURITY.md` section 7 corrected). `mile_migrator` runs `restore` as well as `migrate` (ADR-02 section 4.2 corrected). Neither affects Phase 2 code.
 2. **The first queries have no caller yet.** Phase 4 builds the board on them. They are here to prove the write order and the generated code against a real database.
 3. **PgBouncer is not tested.** `serve` sends its time limits as connection parameters, which PgBouncer refuses by default.
 4. **Backup tooling.** The backup tests need `pg_dump` at least as new as the server, so they run it inside the database container.

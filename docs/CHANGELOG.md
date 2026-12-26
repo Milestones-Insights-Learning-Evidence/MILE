@@ -179,3 +179,17 @@ On `feat/p2-queries`. Gate record: [`docs/gates/phase-2.md`](gates/phase-2.md).
 | New tests | `TestSchemaScope`: boards, tasks and tags stay inside one department, and the settings log holds no secret. `TestDataInventoryDocument`: section 13 of `docs/data-handling.md` matches the database. The document used to cite a generator file that did not exist. |
 | Container smoke test | Runs in production mode over TLS with a throwaway certificate authority. It checks that `sslmode=require` and a certificate for another name are refused. |
 | Development settings | `deploy/dev.env` gains `MILE_TEST_DATABASE_RETENTION_URL` and `MILE_TEST_DATABASE_BACKUP_URL`, for the tests. |
+
+---
+
+## Phase 2 gate recorded, failed migrations tested - 2026-12-26
+
+PR #6 merged as `1db749a`; CI passed on the pull request and on `main`.
+
+| Change | Detail |
+| --- | --- |
+| Phase 2 gate | Passed ([`docs/gates/phase-2.md`](gates/phase-2.md)). The plan and README show Phase 2 merged and Phase 3 next. |
+| Where the keys are kept | A spare master key is kept with the private backup key, offline and away from the backups. `SECURITY.md` section 7 said to keep the two keys apart; the other documents already said together. |
+| Who runs a restore | `mile_migrator` runs `restore` as well as `migrate`. ADR-02 section 4.2 said `migrate` only. How the replay passes the triggers stays open (TM-8, Phase 7). |
+| Threat model labels | Phase 2 defences are marked tested, or "Built" where no test aims at the threat (T48). |
+| Failed migrations | New test `TestAFailedMigrationLeavesNothingBehind` (T35): a migration that fails in its SQL, or while its history row is saved, leaves nothing behind, and the next run continues from there. `Migrate` behaves as before. |
