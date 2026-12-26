@@ -151,6 +151,12 @@ func Migrate(ctx context.Context, conn *pgx.Conn, logger *slog.Logger) (version,
 	if err != nil {
 		return 0, 0, err
 	}
+	return migrate(ctx, conn, logger, embedded)
+}
+
+// migrate is Migrate with the list of migrations as an argument, so that a
+// test can give it one that fails.
+func migrate(ctx context.Context, conn *pgx.Conn, logger *slog.Logger, embedded []Migration) (version, appliedNow int, err error) {
 	if err := checkMigratorRole(ctx, conn); err != nil {
 		return 0, 0, err
 	}

@@ -2,6 +2,7 @@ package database
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"os"
 	"path/filepath"
@@ -151,6 +152,67 @@ func TestConcurrentMigrateRunsApplyEachMigrationOnce(t *testing.T) {
 	if err := conns[0].QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&rows); err != nil || rows != len(embedded) {
 		t.Errorf("schema_migrations has %d rows (err %v); want %d", rows, err, len(embedded))
 	}
+}
+
+// A migration that fails leaves nothing behind, wherever it fails, and the next
+// run continues from the same place (threat model T35).
+func TestAFailedMigrationLeavesNothingBehind(t *testing.T) {
+	t.Parallel()
+	embedded, err := Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const good = `CREATE TABLE half_way (id integer); INSERT INTO half_way VALUES (1);`
+	for _, tc := range []struct {
+		name   string
+		broken Migration
+		code   string // the SQLSTATE of the failure
+	}{
+		{"in the middle of its SQL", testMigration(2, "half_way", good+` SELECT 1/0; CREATE TABLE never_reached (id integer);`), "22012"},
+		// The SQL succeeds and the history row is refused: its name breaks the
+		// table's CHECK. This fails unless both are in one transaction.
+		{"while recording it", testMigration(2, "Not-Allowed", good), "23514"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := newTestDB(t)
+			ctx := testContext(t)
+			conn := connect(t, ctx, db.migrator)
+			after := testMigration(3, "after", `CREATE TABLE after_it (id integer);`)
+
+			version, applied, err := migrate(ctx, conn, discardLogger(), []Migration{embedded[0], tc.broken, after})
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != tc.code || !strings.Contains(err.Error(), "migration 0002_"+tc.broken.Name+" failed and was rolled back") {
+				t.Fatalf("err = %v; want SQLSTATE %s from migration 2, rolled back", err, tc.code)
+			}
+			if version != 1 || applied != 1 {
+				t.Errorf("version %d, applied %d; want 1, 1: the migration before the failure stays", version, applied)
+			}
+
+			// Look from another connection, which sees only committed work.
+			other := connect(t, ctx, db.migrator)
+			var leftovers, history int
+			if err := other.QueryRow(ctx, `
+				SELECT (SELECT count(*) FROM pg_class WHERE relname IN ('half_way', 'never_reached', 'after_it')),
+				       (SELECT count(*) FROM schema_migrations)`).Scan(&leftovers, &history); err != nil {
+				t.Fatal(err)
+			}
+			if leftovers != 0 || history != 1 {
+				t.Errorf("%d tables left behind and %d history rows; want 0 and 1", leftovers, history)
+			}
+
+			// The fixed migration applies over the other connection, so the failed
+			// run also released its lock.
+			fixed := []Migration{embedded[0], testMigration(2, "half_way", good), after}
+			if version, applied, err := migrate(ctx, other, discardLogger(), fixed); err != nil || version != 3 || applied != 2 {
+				t.Errorf("after the fix: version %d, applied %d, err %v; want 3, 2, nil", version, applied, err)
+			}
+		})
+	}
+}
+
+func testMigration(version int, name, sql string) Migration {
+	return Migration{Version: version, Name: name, SQL: sql, Checksum: sha256.Sum256([]byte(sql))}
 }
 
 func TestMigrateRefusesAnyRoleButTheOwner(t *testing.T) {
