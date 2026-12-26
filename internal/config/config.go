@@ -25,15 +25,18 @@ type Config struct {
 	DatabaseURL string
 	// DatabaseMaxConns caps the connection pool. The default is provisional;
 	// the final sizing is a Phase 8 item.
-	DatabaseMaxConns  int32
-	LicenseFile       string
-	MetricsToken      string
-	ReadTimeout       time.Duration
-	ReadHeaderTimeout time.Duration
-	WriteTimeout      time.Duration
-	IdleTimeout       time.Duration
-	ShutdownTimeout   time.Duration
-	MaxBodyBytes      int64
+	DatabaseMaxConns int32
+	// DatabaseAllowInsecure accepts, in production, a database connection that
+	// does not verify the server's identity (docs/threat-model.md, TM-1).
+	DatabaseAllowInsecure bool
+	LicenseFile           string
+	MetricsToken          string
+	ReadTimeout           time.Duration
+	ReadHeaderTimeout     time.Duration
+	WriteTimeout          time.Duration
+	IdleTimeout           time.Duration
+	ShutdownTimeout       time.Duration
+	MaxBodyBytes          int64
 }
 
 // Load reads MILE_* variables only. Nothing has shipped under an earlier name, so
@@ -60,6 +63,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		MetricsToken: read("", "MILE_METRICS_TOKEN"),
 	}
 	c.LogLevel = logLevel(read("INFO", "MILE_LOG_LEVEL"), &problems)
+	c.DatabaseAllowInsecure = allowInsecure(read("false", allowInsecureSetting), &problems)
 	if maxConns, err := strconv.ParseInt(read("10", "MILE_DATABASE_MAX_CONNS"), 10, 32); err == nil {
 		c.DatabaseMaxConns = int32(maxConns)
 	} else {
@@ -171,6 +175,8 @@ type MigrateConfig struct {
 	LogLevel slog.Level
 	// DatabaseURL connects as the owner of the database, mile_migrator.
 	DatabaseURL string
+	// DatabaseAllowInsecure has the meaning it has in Config.
+	DatabaseAllowInsecure bool
 }
 
 // LoadMigrate reads the settings of `mile migrate`, under the same rules as Load.
@@ -190,6 +196,7 @@ func loadMigrate(lookup func(string) (string, bool)) (MigrateConfig, error) {
 		DatabaseURL: read("", "MILE_DATABASE_MIGRATOR_URL"),
 	}
 	c.LogLevel = logLevel(read("INFO", "MILE_LOG_LEVEL"), &problems)
+	c.DatabaseAllowInsecure = allowInsecure(read("false", allowInsecureSetting), &problems)
 	if c.Env != "development" && c.Env != "test" && c.Env != "production" {
 		problems = append(problems, errors.New("MILE_ENV must be development, test, or production"))
 	}
@@ -220,6 +227,17 @@ func logLevel(value string, problems *[]error) slog.Level {
 	}
 	*problems = append(*problems, errors.New("MILE_LOG_LEVEL must be DEBUG, INFO, WARN, or ERROR"))
 	return slog.LevelInfo
+}
+
+const allowInsecureSetting = "MILE_DATABASE_ALLOW_INSECURE"
+
+// allowInsecure accepts only the two exact words, so that a typing mistake
+// cannot weaken the connection.
+func allowInsecure(value string, problems *[]error) bool {
+	if value != "true" && value != "false" {
+		*problems = append(*problems, errors.New(allowInsecureSetting+" must be true or false"))
+	}
+	return value == "true"
 }
 
 // validDatabaseURL requires a postgres:// URL with a host, given either in the
