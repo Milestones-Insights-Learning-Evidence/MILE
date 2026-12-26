@@ -74,4 +74,4 @@ The Phase 0 review found four gaps in the specifications: two names for the dura
 
 ### Trade-offs
 
-- Foreign keys, delete order and grants had to be designed before any feature, so that retention can remove expired records without breaking references or touching an intern's other active memberships. The Phase 2 schema does this, and `db/test/schema_test.sh` tests it.
+- Foreign keys, delete order and grants had to be designed before any feature, so that retention can remove expired records without breaking references or touching an intern's other active memberships. The Phase 2 schema does this, and `TestSchema` (`internal/database/schema_test.go`) tests it.

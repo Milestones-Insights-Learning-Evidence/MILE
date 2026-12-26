@@ -139,3 +139,42 @@ func TestServeRequiresTheDatabaseURL(t *testing.T) {
 		t.Fatalf("err = %v; want a configuration error naming MILE_DATABASE_URL", err)
 	}
 }
+
+// In production both commands refuse a server they cannot verify, before they
+// send a password. The address never answers, so a refusal that came only after
+// connecting would show as a different error.
+func TestProductionRequiresAVerifiedDatabaseServer(t *testing.T) {
+	unsetenv(t, "PGSSLMODE", "PGSSLROOTCERT", "MILE_DATABASE_URL_FILE", "MILE_DATABASE_MIGRATOR_URL_FILE", "MILE_DATABASE_ALLOW_INSECURE")
+	t.Setenv("MILE_ENV", "production")
+	t.Setenv("MILE_APP_DOMAIN", "mile.example.org")
+	t.Setenv("MILE_METRICS_TOKEN", strings.Repeat("x", 32))
+	for command, setting := range map[string]string{"serve": "MILE_DATABASE_URL", "migrate": "MILE_DATABASE_MIGRATOR_URL"} {
+		t.Setenv(setting, "postgres://mile:private-secret@db.invalid/mile?sslmode=require")
+		err := Run(context.Background(), []string{command}, io.Discard, io.Discard, Options{})
+		if err == nil || strings.Contains(err.Error(), "private-secret") {
+			t.Fatalf("%s: err = %v; want a refusal without the password", command, err)
+		}
+		for _, want := range []string{setting + ":", "sslmode=verify-full", "MILE_DATABASE_ALLOW_INSECURE=true"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: error %q does not say %q", command, err, want)
+			}
+		}
+	}
+}
+
+func TestAcceptedInsecureDatabaseIsLogged(t *testing.T) {
+	unsetenv(t, "PGSSLMODE", "PGSSLROOTCERT")
+	const url = "postgres://mile:private-secret@db.invalid/mile?sslmode=require"
+	var log bytes.Buffer
+	logger := observability.NewLogger(&log, 0)
+	if err := checkDatabaseTLS("production", "MILE_DATABASE_URL", url, true, logger); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), `"level":"WARN"`) || !strings.Contains(log.String(), "MILE_DATABASE_ALLOW_INSECURE") || strings.Contains(log.String(), "private-secret") {
+		t.Errorf("log = %s; want a warning without the password", log.String())
+	}
+	log.Reset()
+	if err := checkDatabaseTLS("development", "MILE_DATABASE_URL", url, false, logger); err != nil || log.Len() != 0 {
+		t.Errorf("development: err %v, log %q; want neither", err, log.String())
+	}
+}

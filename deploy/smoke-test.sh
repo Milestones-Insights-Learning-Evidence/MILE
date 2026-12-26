@@ -2,11 +2,13 @@
 # Container smoke test (plan §7, Phases 1 and 2). Runs the image the way an operator would:
 #
 #   1. `version` prints the expected version.
-#   2. On a private Docker network, start PostgreSQL and run db/roles.sql in it with random role
-#      passwords, as the admin of a fresh server would.
+#   2. On a private Docker network, start PostgreSQL with a TLS certificate from a throwaway
+#      authority and run db/roles.sql in it with random role passwords, as the admin of a fresh
+#      server would. Every command below runs with MILE_ENV=production and sslmode=verify-full.
 #   3. `migrate` (as mile_migrator, its URL mounted as a _FILE secret) logs "schema up to date"
 #      and applies every migration; a second run applies none.
-#   4. `serve` refuses to start without a metrics token, and refuses to start as mile_migrator.
+#   4. `serve` refuses to start without a metrics token, as mile_migrator, with sslmode=require,
+#      and when the server's certificate carries another name.
 #   5. `serve` as mile_app: /healthz, /readyz (scope "database"), the protected /metrics with
 #      its database pool series, and the HEALTHCHECK. While PostgreSQL is paused /readyz turns
 #      503, and after it resumes 200 again.
@@ -17,7 +19,7 @@
 #   docker build -f deploy/Dockerfile --build-arg VERSION=smoke -t mile:smoke .
 #   deploy/smoke-test.sh mile:smoke smoke
 #
-# Needs Docker, curl and a checkout of this repository (it reads db/roles.sql and the default
+# Needs Docker, curl, openssl and a checkout of this repository (it reads db/roles.sql and the default
 # PostgreSQL image from deploy/docker-compose.yml). Set MILE_POSTGRES_IMAGE to test against
 # another PostgreSQL image. Everything it creates is named mile-smoke-<pid> and removed on exit.
 set -euo pipefail
@@ -43,13 +45,13 @@ retention_password="$(rand_hex 16)"
 backup_password="$(rand_hex 16)"
 
 # Every container this script starts, so that cleanup and the final log check cover them all.
-containers=("$db" "$name-migrate" "$name-migrate-again" "$name-notoken" "$name-migrator-role" "$name")
+containers=("$db" "$name-migrate" "$name-migrate-again" "$name-notoken" "$name-migrator-role" "$name-unverified" "$name-wrong-name" "$name")
 
 cleanup() {
   docker unpause "$db" >/dev/null 2>&1 || true
   docker rm -f -v "${containers[@]}" >/dev/null 2>&1 || true # -v: the database's anonymous volume
   docker network rm "$net" >/dev/null 2>&1 || true
-  rm -f "$secrets/metrics_token" "$secrets/app_url" "$secrets/migrator_url"
+  rm -f "$secrets"/{metrics_token,app_url,migrator_url,unverified_url,wrong_name_url} "$secrets"/{ca,server}.{key,crt} "$secrets/server.csr" "$secrets/server.ext"
   rmdir "$secrets" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -141,14 +143,38 @@ docker exec -i "$db" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres \
   -f - <"$root/db/roles.sql" || fail "db/roles.sql failed"
 echo "roles and the empty mile database created, with random passwords"
 
-app_url_file="$(secret_file app_url "postgres://mile_app:$app_password@$db:5432/mile?sslmode=disable")"
-migrator_url_file="$(secret_file migrator_url "postgres://mile_migrator:$migrator_password@$db:5432/mile?sslmode=disable")"
+echo "== TLS: a certificate for the database, issued by a throwaway authority"
+(
+  cd "$secrets" # relative names, which every openssl understands
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+    -subj "/CN=MILE smoke test CA" -keyout ca.key -out ca.crt
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -subj "/CN=$db" -keyout server.key -out server.csr
+  printf 'subjectAltName=DNS:%s\n' "$db" >server.ext
+  openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -set_serial 1 -days 1 -extfile server.ext -out server.crt
+) >/dev/null 2>&1 || fail "openssl could not create the certificates"
+docker exec -i -u postgres "$db" sh -c 'umask 077; cat >"$PGDATA/server.key"' <"$secrets/server.key"
+docker exec -i -u postgres "$db" sh -c 'cat >"$PGDATA/server.crt"' <"$secrets/server.crt"
+docker exec "$db" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres \
+  -c "ALTER SYSTEM SET ssl = on" -c "SELECT pg_reload_conf()" >/dev/null || fail "PostgreSQL did not accept ssl = on"
+# A second name for the same server, which its certificate does not carry.
+docker network disconnect "$net" "$db"
+docker network connect --alias "$db" --alias "$name-other" "$net" "$db"
+echo "PostgreSQL serves TLS as $db"
+
+verified="sslmode=verify-full&sslrootcert=/run/secrets/ca.crt"
+app_url_file="$(secret_file app_url "postgres://mile_app:$app_password@$db:5432/mile?$verified")"
+migrator_url_file="$(secret_file migrator_url "postgres://mile_migrator:$migrator_password@$db:5432/mile?$verified")"
+unverified_url_file="$(secret_file unverified_url "postgres://mile_app:$app_password@$db:5432/mile?sslmode=require")"
+wrong_name_url_file="$(secret_file wrong_name_url "postgres://mile_app:$app_password@$name-other:5432/mile?$verified")"
 token_file="$(secret_file metrics_token "$token")"
+ca_file="$(secret_file ca.crt "$(cat "$secrets/ca.crt")")"
+production=(-e MILE_ENV=production -e MILE_APP_DOMAIN=mile.example.org -v "$ca_file:/run/secrets/ca.crt:ro")
 
 echo "== migrate, then migrate again"
 migrations="$(find "$root/internal/database/migrations" -name '*.up.sql' | wc -l | tr -d ' ')"
 migrate() { # migrate CONTAINER: runs `migrate` as mile_migrator and prints its log
-  docker run --name "$1" --network "$net" \
+  docker run --name "$1" --network "$net" "${production[@]}" \
     -e MILE_DATABASE_MIGRATOR_URL_FILE=/run/secrets/migrator_url \
     -v "$migrator_url_file:/run/secrets/migrator_url:ro" \
     "$image" migrate 2>&1
@@ -172,33 +198,39 @@ done
 echo "applied $migrations migrations, then none"
 
 echo "== without a metrics token the image refuses to start and says how to fix it"
-docker run -d --name "$name-notoken" --network "$net" \
+docker run -d --name "$name-notoken" --network "$net" "${production[@]}" \
   -e MILE_DATABASE_URL_FILE=/run/secrets/app_url \
   -v "$app_url_file:/run/secrets/app_url:ro" \
   "$image" >/dev/null
 expect_refusal "$name-notoken" MILE_METRICS_TOKEN_FILE "openssl rand -hex 32"
 echo "refused, with a clear error"
 
+serve() { # serve CONTAINER URL_FILE [DOCKER_ARGS...]: starts `serve` with the metrics token
+  local c="$1" url_file="$2"
+  shift 2
+  docker run -d --name "$c" --network "$net" "${production[@]}" "$@" \
+    -e MILE_DATABASE_URL_FILE=/run/secrets/app_url \
+    -e MILE_METRICS_TOKEN_FILE=/run/secrets/metrics_token \
+    -v "$url_file:/run/secrets/app_url:ro" \
+    -v "$token_file:/run/secrets/metrics_token:ro" \
+    "$image" >/dev/null
+}
+
+echo "== in production, serve refuses a database server it cannot verify"
+serve "$name-unverified" "$unverified_url_file"
+expect_refusal "$name-unverified" "sslmode=verify-full" MILE_DATABASE_ALLOW_INSECURE=true
+serve "$name-wrong-name" "$wrong_name_url_file"
+expect_refusal "$name-wrong-name" "certificate is valid for $db, not $name-other"
+echo "refused sslmode=require, and a certificate for another name"
+
 echo "== as the migrator role, serve refuses to start"
-docker run -d --name "$name-migrator-role" --network "$net" \
-  -e MILE_DATABASE_URL_FILE=/run/secrets/app_url \
-  -e MILE_METRICS_TOKEN_FILE=/run/secrets/metrics_token \
-  -v "$migrator_url_file:/run/secrets/app_url:ro" \
-  -v "$token_file:/run/secrets/metrics_token:ro" \
-  "$image" >/dev/null
+serve "$name-migrator-role" "$migrator_url_file"
 # The log is JSON, so the quotes around the role name are escaped in it.
 expect_refusal "$name-migrator-role" 'connects as \"mile_migrator\"'
 echo "refused, naming the role"
 
 echo "== serve as the application role"
-docker run -d --name "$name" --network "$net" \
-  -p 127.0.0.1::8000 \
-  --health-interval=2s --health-start-period=2s \
-  -e MILE_DATABASE_URL_FILE=/run/secrets/app_url \
-  -e MILE_METRICS_TOKEN_FILE=/run/secrets/metrics_token \
-  -v "$app_url_file:/run/secrets/app_url:ro" \
-  -v "$token_file:/run/secrets/metrics_token:ro" \
-  "$image" >/dev/null
+serve "$name" "$app_url_file" -p 127.0.0.1::8000 --health-interval=2s --health-start-period=2s
 port="$(docker port "$name" 8000/tcp | head -n 1 | sed 's/.*://')"
 [ -n "$port" ] || fail "no published port"
 wait_status /readyz 200 30
@@ -219,6 +251,13 @@ metrics="$(curl -s --max-time 5 -H "Authorization: Bearer $token" "http://127.0.
 grep -q '^mile_build_info{' <<<"$metrics" || fail "/metrics has no mile_build_info series"
 grep -q '^mile_db_pool_' <<<"$metrics" || fail "/metrics has no mile_db_pool_* series"
 echo "healthz 200, readyz 200 (database), metrics 401 without and 200 with the token"
+
+echo "== the connections really are encrypted"
+tls="$(docker exec "$db" psql -X -tA -U postgres -d postgres -c \
+  "SELECT count(*) FILTER (WHERE s.ssl) || ' of ' || count(*) FROM pg_stat_ssl s JOIN pg_stat_activity a USING (pid) WHERE a.usename = 'mile_app'")"
+[[ "$tls" =~ ^([1-9][0-9]*)\ of\ ([0-9]+)$ && "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ]] ||
+  fail "connections of mile_app using TLS: $tls"
+echo "$tls connections of mile_app use TLS"
 
 echo "== container health check"
 for _ in $(seq 20); do

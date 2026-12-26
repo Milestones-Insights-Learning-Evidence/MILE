@@ -34,7 +34,7 @@ A container that serves published traffic must bind beyond loopback, so **the to
 - `deploy/Dockerfile` exposes port `8000` and ships a `HEALTHCHECK` against `/healthz`. Because `/healthz` stays `200` while the process drains, orchestrators that need drain-aware routing must probe `/readyz` instead.
 - On `SIGTERM` the server drains for up to `MILE_HTTP_SHUTDOWN_TIMEOUT_SEC` (10 seconds by default). Docker kills a container 10 seconds after `SIGTERM` by default, so allow longer: `docker stop -t 15`, or `stop_grace_period: 15s` in Compose.
 - Build with `--build-arg VERSION=<version>` so `mile version` and `mile_build_info` report it. `make container-smoke` builds the image and runs `deploy/smoke-test.sh`, the check CI runs on every pull request.
-- `serve` also needs `MILE_DATABASE_URL` (or `MILE_DATABASE_URL_FILE`, which keeps the password out of `docker inspect`) connecting as the application role `mile_app`, and a schema brought up to date by `mile migrate`. Without them it exits at startup with an error that names the problem: the role it connects as, or that `mile migrate` must run first.
+- `serve` also needs `MILE_DATABASE_URL` (or `MILE_DATABASE_URL_FILE`, which keeps the password out of `docker inspect`) connecting as the application role `mile_app` (in production with `sslmode=verify-full`; the warning `database server not verified` means someone set `MILE_DATABASE_ALLOW_INSECURE=true`), and a schema brought up to date by `mile migrate`. Without them it exits at startup with an error that names the problem: the role it connects as, or that `mile migrate` must run first.
 - `deploy/docker-compose.yml` publishes PostgreSQL on `127.0.0.1` only; its fixed development passwords must never be exposed on a routable interface.
 
 ---
@@ -155,7 +155,8 @@ which is why they are not used here.
      jq 'select(.status >= 500 or .msg == "HTTP handler panicked")' /var/log/mile/mile.log
      ```
   3. Use the `request_id` from affected client error responses (`application/problem+json`) to locate the exact server log entry.
-  4. Check PostgreSQL: `GET /readyz` returns `503` while the database is unreachable, and the log carries `"msg":"readiness check failed"` with the cause. Check pool saturation in the `mile_db_pool_*` series: connections in use at the maximum, or a rising count of waits for a free connection.
+  4. Look for queries PostgreSQL ended at a limit `serve` sets: SQLSTATE `57014` (a statement over 30 seconds), `55P03` (a lock wait over 5 seconds) and `25P03` (a transaction idle for 60 seconds). Another value can be set in the database URL, for example `&statement_timeout=60s`. Connect `serve` straight to PostgreSQL: PgBouncer is not tested, and by default it refuses these parameters.
+  5. Check PostgreSQL: `GET /readyz` returns `503` while the database is unreachable, and the log carries `"msg":"readiness check failed"` with the cause. Check pool saturation in the `mile_db_pool_*` series: connections in use at the maximum, or a rising count of waits for a free connection.
 
 ### `MILEHighRequestLatencyP95`
 

@@ -2,7 +2,7 @@
 
 Seven migrations create 40 tables and 5 views on PostgreSQL: 39 for the product and `schema_migrations`, the migration history. They live in `internal/database/migrations/`, are embedded in the `mile` binary and are applied by `mile migrate`. They implement implementation plan v4.0 Phase 2, ADR-07 and ADR-08, and the data inventory of the Data Handling and Integrity document. The `data_inventory` table holds the same inventory, and the tests fail if a table or a column pointing at a person is missing from it.
 
-Status, 20 December 2026: applied, rolled back and reapplied on PostgreSQL 16.16, 17.12, 18.7 and 19.0, with the roles created by an admin that is not a superuser. On each version the 133 tests in `db/test/schema_test.sh` pass under the real application, retention and backup roles. They include two concurrency cases and a dump-and-restore round trip. First run on 16.15 on 15 November; these runs were local, and CI runs the same matrix on every pull request (O62).
+Status, 26 December 2026: applied, rolled back and reapplied on PostgreSQL 16.16, 17.12, 18.7 and 19.0. On each version the schema tests (`internal/database/schema_test.go`) pass under the real application, retention, backup and owner roles. They include two concurrency cases and a dump-and-restore round trip. CI runs them on all four versions on every pull request (O62).
 
 ## Layout
 
@@ -62,6 +62,8 @@ One transaction per change, in this order:
 3. Insert the event row or rows for what changed.
 4. Commit. The deferred checks run here; a failure rolls everything back.
 
+`InBoardTx` (`internal/database`) does steps 1 and 4 and retries; `MustUpdate` turns "no row updated" in step 2 into `ErrStale`. The statements themselves are in `db/query/`.
+
 Retry the request on a deadlock (`40P01`) or a serialization failure (`40001`). Both can happen when a board version switch meets a card write.
 
 The database cannot know the version a client expected, so step 2's `WHERE version = $expected` is the application's part of the `409` rule. Everything else in the table below is enforced by the database.
@@ -119,15 +121,7 @@ The database cannot know the version a client expected, so step 2's `WHERE versi
 
 ## Run the tests
 
-Against any server:
-
-```sh
-psql -v migrator_password=... -v app_password=... -v retention_password=... -v backup_password=... -f db/roles.sql   # as an admin with CREATEROLE, CREATEDB
-MILE_DATABASE_MIGRATOR_URL=postgres://mile_migrator:...@host/mile mile migrate
-PGADMIN=postgres db/test/schema_test.sh
-```
-
-With the development database, `make db-up`, `make migrate` and `make schema-test` do the same; `make test-db` runs the Go database tests. CI runs both on PostgreSQL 16, 17, 18 and 19. The shell tests move into the Go integration suite during Phase 2.
+`make db-up test-db` runs them against the development database. Each test creates its own database and drops it afterwards. To use another server, run `db/roles.sql` on it and set the five URLs named in `internal/database/testdb_test.go`. The backup steps need `pg_dump` and `pg_restore` at least as new as the server, from `PATH` or through `MILE_TEST_PG_EXEC`.
 
 ## A later migration that adds a table
 

@@ -107,6 +107,8 @@ The schema is in `internal/database/migrations/`, described in `db/SCHEMA.md`. C
 | Only the retention role can delete evidence. The database writes an erasure-log entry for every such delete and refuses a delete with no declared run. The log holds identifiers and times only and cannot be changed. | Schema built and tested (Phase 2) |
 | Settings changes are logged by the database, never with a secret value. | Schema built and tested (Phase 2) |
 | Background job payloads may hold identifiers and codes only; the database rejects names, email addresses and free text. | Schema built and tested (Phase 2) |
+| In production the server and `migrate` refuse a database connection that does not verify the server's certificate and name (`sslmode=verify-full`), unless the database is on the same machine or the operator sets `MILE_DATABASE_ALLOW_INSECURE=true`. | Built and tested (Phase 2) |
+| PostgreSQL ends a server query after 30 seconds, a wait for a lock after 5 and an idle transaction after 60, so one stuck request cannot hold connections for ever. | Built and tested (Phase 2) |
 | The server refuses to start when its database connection is a superuser, owns the database or any table (the migration role), or is a member of the retention or backup roles, or when the schema does not match its build. | Built and tested (Phase 2) |
 
 ### Accounts and access

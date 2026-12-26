@@ -19,7 +19,7 @@ This repository is the whole Community edition, and every file in it is MIT-lice
 | `internal/api/` | MIT | HTTP server, graceful drain lifecycle, security headers, request limits, and RFC 9457 Problem Details. |
 | `internal/observability/` | MIT | Structured JSON logging (`log/slog`) and instance-scoped Prometheus metrics (`mile_*`). |
 | `internal/database/` | MIT | PostgreSQL connection pool, the start-up checks of the role and schema version, the migration runner behind `mile migrate`, and transactions with retry. The SQL migrations are embedded in the binary from `internal/database/migrations/`. |
-| `db/` | MIT | `SCHEMA.md` (the schema description), `roles.sql` (the database roles, run once by an administrator) and `test/schema_test.sh` (schema tests run as the real roles). SQLc query files will live in `db/query/` once the first queries are written. |
+| `db/` | MIT | `SCHEMA.md` (the schema description), `roles.sql` (the database roles, run once by an administrator) and `query/` (the SQL that `make generate` turns into `internal/db/` with sqlc). |
 | `ui/` | MIT | Static SvelteKit frontend (Phase 4). |
 | `deploy/`, `docs/` | MIT | Prometheus/Grafana monitoring assets, operational runbooks, ADRs, and governance documentation. See `docs/governance/LICENSING_BOUNDARIES.md` §2 for the exact per-path mapping. |
 | `test/extension-module/` | MIT | A separate Go module that CI builds from outside this repository to prove another repository can use `app` and `extension`. |
@@ -63,7 +63,7 @@ go build -o bin/mile ./cmd/mile
 go test ./...
 ```
 
-The database integration tests skip unless `MILE_TEST_DATABASE_ADMIN_URL` is set. With the development database running (see below), `make test-db` runs them, and `make schema-test` runs the schema tests in `db/test/schema_test.sh` against a freshly migrated database.
+The database integration tests skip unless `MILE_TEST_DATABASE_ADMIN_URL` is set. With the development database running (see below), `make test-db` runs them, including the schema tests, which check the rules in `db/SCHEMA.md` as the real database roles.
 
 The race detector (`go test -race ./...`) needs cgo and a C compiler. CI runs it on Linux; on Windows without a C compiler, run it in a container:
 
@@ -99,28 +99,34 @@ psql "postgres://ADMIN@DBHOST:5432/postgres" \
   -v retention_password="$RETENTION_PASSWORD" -v backup_password="$BACKUP_PASSWORD" \
   -f db/roles.sql
 
-# 2. The connection URLs and the metrics token, as files readable by user 10001.
+# 2. The connection URLs, the metrics token and the certificate of the authority that issued your
+#    database server's certificate, as files readable by user 10001.
 mkdir -p secrets
-printf '%s' "postgres://mile_migrator:$MIGRATOR_PASSWORD@DBHOST:5432/mile?sslmode=verify-full" > secrets/mile_migrator_url
-printf '%s' "postgres://mile_app:$APP_PASSWORD@DBHOST:5432/mile?sslmode=verify-full" > secrets/mile_database_url
+cp /path/to/your-ca.crt secrets/db_ca.crt
+printf '%s' "postgres://mile_migrator:$MIGRATOR_PASSWORD@DBHOST:5432/mile?sslmode=verify-full&sslrootcert=/run/secrets/db_ca.crt" > secrets/mile_migrator_url
+printf '%s' "postgres://mile_app:$APP_PASSWORD@DBHOST:5432/mile?sslmode=verify-full&sslrootcert=/run/secrets/db_ca.crt" > secrets/mile_database_url
 openssl rand -hex 32 > secrets/mile_metrics_token
 
 # 3. Apply the migrations, as mile_migrator. Run this again after every upgrade; a rerun applies nothing.
 docker run --rm \
+  -e MILE_ENV=production \
   -e MILE_DATABASE_MIGRATOR_URL_FILE=/run/secrets/mile_migrator_url \
   -v "$PWD/secrets/mile_migrator_url:/run/secrets/mile_migrator_url:ro" \
+  -v "$PWD/secrets/db_ca.crt:/run/secrets/db_ca.crt:ro" \
   mile:dev migrate
 
 # 4. Serve, as mile_app.
 docker run --rm -p 127.0.0.1:8000:8000 \
+  -e MILE_ENV=production -e MILE_APP_DOMAIN=mile.example.org \
   -e MILE_DATABASE_URL_FILE=/run/secrets/mile_database_url \
   -e MILE_METRICS_TOKEN_FILE=/run/secrets/mile_metrics_token \
   -v "$PWD/secrets/mile_database_url:/run/secrets/mile_database_url:ro" \
   -v "$PWD/secrets/mile_metrics_token:/run/secrets/mile_metrics_token:ro" \
+  -v "$PWD/secrets/db_ca.crt:/run/secrets/db_ca.crt:ro" \
   mile:dev
 ```
 
-Replace `ADMIN` and `DBHOST` with your server's administrator and host name; `DBHOST` must be reachable from inside the container (a container on the same Docker network, or the server's address, not `127.0.0.1`). Choose the `sslmode` your server supports; `verify-full` checks its certificate. `migrate` logs `"schema up to date"` with the schema version and the number of migrations it applied.
+Replace `ADMIN` and `DBHOST` with your server's administrator and host name; `DBHOST` must be reachable from inside the container (a container on the same Docker network, or the server's address, not `127.0.0.1`). With `MILE_ENV=production`, both commands refuse to start unless the database URL uses `sslmode=verify-full`, which checks that the server's certificate comes from the authority in `sslrootcert` and carries the host name in the URL; `sslrootcert=system` trusts the public authorities instead. A database on the same machine is exempt. To accept an unverified connection, set `MILE_DATABASE_ALLOW_INSECURE=true`; each start then logs a warning. `migrate` logs `"schema up to date"` with the schema version and the number of migrations it applied.
 
 The image listens on every interface of the container, so the metrics token is required; without it the container refuses to start and says how to fix it. `-p 127.0.0.1:8000:8000` keeps the port on this machine. Stop it with `docker stop -t 15` so it can finish draining. `make container-smoke` builds the image and runs the same smoke test as CI, which does all of the above against a throwaway PostgreSQL. See `docs/operations/monitoring.md` for details.
 
@@ -152,6 +158,7 @@ Secret-capable settings support `*_FILE` variants (up to 64 KiB, trailing `\r\n`
 | `MILE_DATABASE_URL` | Yes | *(none; required)* | PostgreSQL connection URL (`postgres://` or `postgresql://`) for `mile serve`. Required since Phase 2. Must connect as the application role, `mile_app` (created by `db/roles.sql`). |
 | `MILE_DATABASE_MIGRATOR_URL` | Yes | *(none; required by `migrate`)* | PostgreSQL connection URL for `mile migrate`, which reads only this setting. Must connect as the owner of the database, `mile_migrator`; never as a superuser. |
 | `MILE_DATABASE_MAX_CONNS` | Yes | `10` | The most connections `mile serve` opens to PostgreSQL, from `2` to `100`. Provisional default; final sizing in Phase 8. |
+| `MILE_DATABASE_ALLOW_INSECURE` | Yes | `false` | `true` lets `serve` and `migrate` run in production over a connection that does not verify the database server (see above). Each start logs a warning. |
 | `MILE_LICENSE_FILE` | No *(is a path)* | `/etc/mile/mile_enterprise.lic` | Path to the Enterprise `.lic` file (verified in Phase 9). |
 | `MILE_METRICS_TOKEN` | Yes | *(empty)* | Bearer token protecting `/metrics`. Must be `>= 32` non-whitespace characters when `MILE_ENV=production` or when `MILE_HTTP_ADDR` binds beyond loopback. |
 | `MILE_HTTP_READ_TIMEOUT_SEC` | Yes | `10` | Maximum duration (seconds) for reading an entire request. |

@@ -28,7 +28,7 @@ Do not silently resolve conflicts by mixing incompatible requirements. Record th
 | --- | --- | --- |
 | Phase 0, foundation | Merged 11 December 2026; CI passes. The comparison with decisions workbook v9 remains (`docs/gates/phase-0.md`). | Finish the comparison. |
 | Phase 1, HTTP runtime | Re-verified and merged 16 December 2026; CI passes (`docs/gates/phase-1.md`). | None. |
-| Phase 2, persistence | In progress on `feat/p2-persistence`. Done: the migrations in the repository (40 tables with the migration history), `mile migrate`, the application role's pool with the start-up role and schema checks, transactions with retry, pool metrics, database readiness, the development database, CI on PostgreSQL 16 to 19, and a threat model draft. | sqlc and the first queries; the shell schema tests moved into Go; the threat model's open questions. |
+| Phase 2, persistence | The database layer merged 26 December 2026 (PR #5). The rest is on `feat/p2-queries`: sqlc and the first queries, the write order in the transaction layer, verified database connections, time limits, and the schema tests in Go. Gate record: `docs/gates/phase-2.md`. | Merge, then record the CI runs in the gate record. |
 | Phases 3 to 10 | Not started. | |
 | Validation track | Not started. | Start with Phase 2. |
 
@@ -41,7 +41,7 @@ Do not silently resolve conflicts by mixing incompatible requirements. Record th
 | ADR-08, secrets and keys | Accepted 15 November. The public backup key and the backup role were confirmed on 20 December (O61, O66). |
 | Data Handling and Integrity | Draft 0.1, with the data inventory. Final version in Phase 7. |
 | `db/SCHEMA.md` | Current with the migrations. |
-| Threat model | Draft of 23 December 2026 (`docs/threat-model.md`), with open questions TM-1 to TM-16. Updated in Phase 8 (O18). |
+| Threat model | Draft of 23 December 2026 (`docs/threat-model.md`), with questions TM-1 to TM-16. TM-1 and TM-2 are closed; each other one names the phase that settles it. Updated in Phase 8 (O18). |
 | Permissions matrix | Phase 3. DEC68 is its starting point. |
 
 The eight points O59 to O66 are answered. Each took the recommended answer, which the design already assumed, except that O62 adds PostgreSQL 19 to the supported versions. Section 10 lists them.
@@ -384,7 +384,7 @@ Done in design and tested on PostgreSQL 16, 17, 18 and 19, outside the repositor
 - Four database roles created without superuser rights (`db/roles.sql`), and append-only protection, including against `TRUNCATE` and DDL by the application role.
 - 133 tests under the real roles: each rule in `db/SCHEMA.md`, two writers at once, a dump taken by the backup role and restored, and the erasure of one person.
 
-Remaining work:
+Work (state in `docs/gates/phase-2.md`):
 
 - Write the threat model from the inventory (DEC45, O18).
 - After the Phase 0 gate, bring the migrations into the repository. Implement embedded migrations with an advisory lock, SQLc/pgx adapters, a connection pool and transaction interfaces. The pool's maximum is configurable with a provisional default; its final sizing is a Phase 8 item.
