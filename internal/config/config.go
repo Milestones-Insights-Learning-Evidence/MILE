@@ -16,13 +16,16 @@ import (
 
 // Config holds the validated settings of the server process, which also runs
 // background work (ADR-05).
-// Database connectivity is not required by the Phase 1 HTTP skeleton.
 type Config struct {
-	Env               string
-	LogLevel          slog.Level
-	AppDomain         string
-	HTTPAddr          string
-	DatabaseURL       string
+	Env       string
+	LogLevel  slog.Level
+	AppDomain string
+	HTTPAddr  string
+	// DatabaseURL connects as the application role, mile_app (plan 4.6).
+	DatabaseURL string
+	// DatabaseMaxConns caps the connection pool. The default is provisional;
+	// the final sizing is a Phase 8 item.
+	DatabaseMaxConns  int32
 	LicenseFile       string
 	MetricsToken      string
 	ReadTimeout       time.Duration
@@ -56,23 +59,17 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		DatabaseURL:  read("", "MILE_DATABASE_URL"),
 		MetricsToken: read("", "MILE_METRICS_TOKEN"),
 	}
+	c.LogLevel = logLevel(read("INFO", "MILE_LOG_LEVEL"), &problems)
+	if maxConns, err := strconv.ParseInt(read("10", "MILE_DATABASE_MAX_CONNS"), 10, 32); err == nil {
+		c.DatabaseMaxConns = int32(maxConns)
+	} else {
+		problems = append(problems, errors.New("MILE_DATABASE_MAX_CONNS must be a whole number"))
+	}
 	var err error
 	// This setting is itself a path; do not interpret its value as file contents.
 	c.LicenseFile, err = readValue(lookup, false, "/etc/mile/mile_enterprise.lic", "MILE_LICENSE_FILE")
 	if err != nil {
 		problems = append(problems, err)
-	}
-	switch strings.ToUpper(read("INFO", "MILE_LOG_LEVEL")) {
-	case "DEBUG":
-		c.LogLevel = slog.LevelDebug
-	case "INFO":
-		c.LogLevel = slog.LevelInfo
-	case "WARN":
-		c.LogLevel = slog.LevelWarn
-	case "ERROR":
-		c.LogLevel = slog.LevelError
-	default:
-		problems = append(problems, errors.New("MILE_LOG_LEVEL must be DEBUG, INFO, WARN, or ERROR"))
 	}
 	duration := func(fallback, name string) time.Duration {
 		seconds, err := strconv.ParseInt(read(fallback, name), 10, 64)
@@ -117,12 +114,11 @@ func (c Config) Validate() error {
 	if err != nil || !validPort(port) {
 		problems = append(problems, errors.New("MILE_HTTP_ADDR must be a host:port address with port 1-65535"))
 	}
-	if c.DatabaseURL != "" {
-		u, err := url.Parse(c.DatabaseURL)
-		if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Host == "" {
-			// url.Parse errors may include password-bearing input; do not wrap them.
-			problems = append(problems, errors.New("MILE_DATABASE_URL must be a valid postgres:// or postgresql:// URL with a host"))
-		}
+	if err := validDatabaseURL("MILE_DATABASE_URL", "the application role, mile_app", c.DatabaseURL); err != nil {
+		problems = append(problems, err)
+	}
+	if c.DatabaseMaxConns < 2 || c.DatabaseMaxConns > 100 {
+		problems = append(problems, errors.New("MILE_DATABASE_MAX_CONNS must be from 2 to 100"))
 	}
 	if c.LicenseFile == "" {
 		problems = append(problems, errors.New("MILE_LICENSE_FILE must not be empty"))
@@ -165,6 +161,81 @@ func (c Config) LogValue() slog.Value {
 	return slog.GroupValue(slog.String("environment", c.Env), slog.String("log_level", c.LogLevel.String()),
 		slog.String("http_addr", c.HTTPAddr), slog.Bool("database_configured", c.DatabaseURL != ""),
 		slog.Bool("metrics_auth_configured", c.MetricsToken != ""))
+}
+
+// MigrateConfig holds the settings of `mile migrate`. It reads nothing about
+// HTTP, so a server setting such as the container's public listening address
+// cannot stop a migration.
+type MigrateConfig struct {
+	Env      string
+	LogLevel slog.Level
+	// DatabaseURL connects as the owner of the database, mile_migrator.
+	DatabaseURL string
+}
+
+// LoadMigrate reads the settings of `mile migrate`, under the same rules as Load.
+func LoadMigrate() (MigrateConfig, error) { return loadMigrate(os.LookupEnv) }
+
+func loadMigrate(lookup func(string) (string, bool)) (MigrateConfig, error) {
+	var problems []error
+	read := func(fallback, name string) string {
+		value, err := readValue(lookup, true, fallback, name)
+		if err != nil {
+			problems = append(problems, err)
+		}
+		return value
+	}
+	c := MigrateConfig{
+		Env:         read("development", "MILE_ENV"),
+		DatabaseURL: read("", "MILE_DATABASE_MIGRATOR_URL"),
+	}
+	c.LogLevel = logLevel(read("INFO", "MILE_LOG_LEVEL"), &problems)
+	if c.Env != "development" && c.Env != "test" && c.Env != "production" {
+		problems = append(problems, errors.New("MILE_ENV must be development, test, or production"))
+	}
+	if err := validDatabaseURL("MILE_DATABASE_MIGRATOR_URL", "the owner of the database, mile_migrator", c.DatabaseURL); err != nil {
+		problems = append(problems, err)
+	}
+	if err := errors.Join(problems...); err != nil {
+		return MigrateConfig{}, err
+	}
+	return c, nil
+}
+
+// LogValue omits the database URL, which holds a password.
+func (c MigrateConfig) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("environment", c.Env), slog.String("log_level", c.LogLevel.String()))
+}
+
+func logLevel(value string, problems *[]error) slog.Level {
+	switch strings.ToUpper(value) {
+	case "DEBUG":
+		return slog.LevelDebug
+	case "INFO":
+		return slog.LevelInfo
+	case "WARN":
+		return slog.LevelWarn
+	case "ERROR":
+		return slog.LevelError
+	}
+	*problems = append(*problems, errors.New("MILE_LOG_LEVEL must be DEBUG, INFO, WARN, or ERROR"))
+	return slog.LevelInfo
+}
+
+// validDatabaseURL requires a postgres:// URL with a host, given either in the
+// authority (postgres://db.example:5432/mile) or, for a Unix socket, as a host
+// parameter (postgres:///mile?host=/var/run/postgresql). The error names the
+// setting and the role it must connect as, never the value: the URL holds a
+// password, and url.Parse errors repeat their input.
+func validDatabaseURL(name, role, value string) error {
+	if value == "" {
+		return fmt.Errorf("%s or %s_FILE is required: a postgres:// URL that connects as %s", name, name, role)
+	}
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || (u.Host == "" && u.Query().Get("host") == "") {
+		return fmt.Errorf("%s must be a valid postgres:// or postgresql:// URL with a host (or ?host= for a Unix socket)", name)
+	}
+	return nil
 }
 
 func validPort(value string) bool {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,13 @@ import (
 )
 
 func TestStartsMILEWithABridgeFromAnotherModule(t *testing.T) {
+	// serve refuses to start without a migrated database it can reach as the
+	// application role; fail with the remedy rather than a connection error.
+	if os.Getenv("MILE_DATABASE_URL") == "" && os.Getenv("MILE_DATABASE_URL_FILE") == "" {
+		t.Fatal("this test starts `mile serve`, which needs a migrated PostgreSQL database: " +
+			"run `make db-up migrate`, then load deploy/dev.env (set -a; . deploy/dev.env; set +a) so MILE_DATABASE_URL is set")
+	}
+
 	var out bytes.Buffer
 	if err := app.Run(context.Background(), []string{"version"}, &out, io.Discard, options); err != nil {
 		t.Fatal(err)
@@ -36,6 +44,9 @@ func TestStartsMILEWithABridgeFromAnotherModule(t *testing.T) {
 	}
 	if status, _ := get(t, base+"/healthz"); status != http.StatusOK {
 		t.Errorf("core route /healthz: status %d", status)
+	}
+	if status, body := get(t, base+"/readyz"); status != http.StatusOK || !strings.Contains(body, `"scope":"database"`) {
+		t.Errorf("/readyz: status %d, body %q; want 200 with the database in scope", status, body)
 	}
 	_, metrics := get(t, base+"/metrics")
 	if want := `mile_build_info{edition="extension-test",version="extension-test"} 1`; !strings.Contains(metrics, want) {

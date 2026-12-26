@@ -10,20 +10,48 @@ import (
 	"time"
 )
 
+const testDatabaseURL = "postgres://mile_app@localhost:5432/mile"
+
 func lookupMap(values map[string]string) func(string) (string, bool) {
 	return func(key string) (string, bool) { value, ok := values[key]; return value, ok }
 }
 
+// withDatabase adds the one setting serve requires, unless the test sets it.
+func withDatabase(values map[string]string) map[string]string {
+	out := map[string]string{}
+	for key, value := range values {
+		out[key] = value
+	}
+	_, url := values["MILE_DATABASE_URL"]
+	_, file := values["MILE_DATABASE_URL_FILE"]
+	if !url && !file {
+		out["MILE_DATABASE_URL"] = testDatabaseURL
+	}
+	return out
+}
+
 func TestDefaults(t *testing.T) {
-	c, err := load(lookupMap(nil))
+	c, err := load(lookupMap(withDatabase(nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.HTTPAddr != "127.0.0.1:8000" || c.ReadHeaderTimeout != 5*time.Second || c.MaxBodyBytes != 1048576 {
+	if c.HTTPAddr != "127.0.0.1:8000" || c.ReadHeaderTimeout != 5*time.Second || c.MaxBodyBytes != 1048576 || c.DatabaseMaxConns != 10 {
 		t.Fatalf("unexpected safe defaults: %#v", c)
 	}
-	if c.DatabaseURL != "" || c.LicenseFile != "/etc/mile/mile_enterprise.lic" || !strings.HasSuffix(c.LicenseFile, ".lic") {
-		t.Fatalf("unsafe database default or unexpected license path: %q", c.LicenseFile)
+	if c.LicenseFile != "/etc/mile/mile_enterprise.lic" {
+		t.Fatalf("unexpected license path: %q", c.LicenseFile)
+	}
+}
+
+func TestServeRequiresTheApplicationDatabaseURL(t *testing.T) {
+	_, err := load(lookupMap(nil))
+	if err == nil {
+		t.Fatal("serve configuration without a database URL was accepted")
+	}
+	for _, want := range []string{"MILE_DATABASE_URL_FILE", "mile_app"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not say %q", err, want)
+		}
 	}
 }
 
@@ -33,11 +61,11 @@ func TestSecretFileLoading(t *testing.T) {
 	if err := os.WriteFile(path, []byte(secret+"\r\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := load(lookupMap(map[string]string{
+	c, err := load(lookupMap(withDatabase(map[string]string{
 		"MILE_DATABASE_URL_FILE":     path,
 		"MILE_HTTP_ADDR":             "localhost:9000",
 		"MILE_HTTP_READ_TIMEOUT_SEC": "12",
-	}))
+	})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,9 +120,14 @@ func TestInvalidExplicitConfiguration(t *testing.T) {
 		{"missing file", map[string]string{"MILE_METRICS_TOKEN_FILE": filepath.Join(t.TempDir(), "absent")}, "could not be read"},
 		{"body limit", map[string]string{"MILE_HTTP_MAX_BODY_BYTES": "-1"}, "MILE_HTTP_MAX_BODY_BYTES"},
 		{"public metrics", map[string]string{"MILE_HTTP_ADDR": ":8000"}, "MILE_METRICS_TOKEN"},
+		{"not a database URL", map[string]string{"MILE_DATABASE_URL": "mysql://localhost/mile"}, "MILE_DATABASE_URL must be"},
+		{"database URL without host", map[string]string{"MILE_DATABASE_URL": "postgres:///mile"}, "MILE_DATABASE_URL must be"},
+		{"pool too small", map[string]string{"MILE_DATABASE_MAX_CONNS": "1"}, "MILE_DATABASE_MAX_CONNS"},
+		{"pool too large", map[string]string{"MILE_DATABASE_MAX_CONNS": "101"}, "MILE_DATABASE_MAX_CONNS"},
+		{"pool not a number", map[string]string{"MILE_DATABASE_MAX_CONNS": "ten"}, "MILE_DATABASE_MAX_CONNS"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := load(lookupMap(tc.values))
+			_, err := load(lookupMap(withDatabase(tc.values)))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want error containing %q, got %v", tc.want, err)
 			}
@@ -103,7 +136,7 @@ func TestInvalidExplicitConfiguration(t *testing.T) {
 }
 
 func TestProductionRequiresIdentityAndMetricsProtection(t *testing.T) {
-	values := map[string]string{"MILE_ENV": "production"}
+	values := withDatabase(map[string]string{"MILE_ENV": "production"})
 	if _, err := load(lookupMap(values)); err == nil {
 		t.Fatal("production defaults unexpectedly accepted")
 	}
@@ -138,14 +171,14 @@ func TestSecretFileBounds(t *testing.T) {
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := load(lookupMap(map[string]string{"MILE_METRICS_TOKEN_FILE": path})); err == nil {
+		if _, err := load(lookupMap(withDatabase(map[string]string{"MILE_METRICS_TOKEN_FILE": path}))); err == nil {
 			t.Fatal("invalid secret file accepted")
 		}
 	}
 }
 
 func TestPublicBindingWithoutTokenSaysHowToFix(t *testing.T) {
-	_, err := load(lookupMap(map[string]string{"MILE_HTTP_ADDR": "0.0.0.0:8000"}))
+	_, err := load(lookupMap(withDatabase(map[string]string{"MILE_HTTP_ADDR": "0.0.0.0:8000"})))
 	if err == nil {
 		t.Fatal("a public bind without a metrics token was accepted")
 	}
@@ -153,5 +186,49 @@ func TestPublicBindingWithoutTokenSaysHowToFix(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not say %q", err, want)
 		}
+	}
+}
+
+func TestUnixSocketDatabaseURL(t *testing.T) {
+	c, err := load(lookupMap(map[string]string{"MILE_DATABASE_URL": "postgres://mile_app@/mile?host=/var/run/postgresql"}))
+	if err != nil {
+		t.Fatalf("a Unix-socket URL must be accepted: %v", err)
+	}
+	if c.DatabaseURL != "postgres://mile_app@/mile?host=/var/run/postgresql" {
+		t.Fatalf("unexpected URL %q", c.DatabaseURL)
+	}
+}
+
+func TestMigrateReadsOnlyItsOwnSettings(t *testing.T) {
+	// The container image listens on 0.0.0.0 and has no metrics token; neither
+	// may stop a migration, and the application's URL is not the migrator's.
+	c, err := loadMigrate(lookupMap(map[string]string{
+		"MILE_DATABASE_MIGRATOR_URL": "postgres://mile_migrator@localhost/mile",
+		"MILE_DATABASE_URL":          testDatabaseURL,
+		"MILE_HTTP_ADDR":             "0.0.0.0:8000",
+		"MILE_LOG_LEVEL":             "warn",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DatabaseURL != "postgres://mile_migrator@localhost/mile" || c.LogLevel != slog.LevelWarn || c.Env != "development" {
+		t.Fatalf("unexpected migrate configuration: %#v", c)
+	}
+}
+
+func TestMigrateRequiresTheMigratorURL(t *testing.T) {
+	_, err := loadMigrate(lookupMap(map[string]string{"MILE_DATABASE_URL": testDatabaseURL}))
+	if err == nil || !strings.Contains(err.Error(), "MILE_DATABASE_MIGRATOR_URL") || !strings.Contains(err.Error(), "mile_migrator") {
+		t.Fatalf("want an error naming MILE_DATABASE_MIGRATOR_URL and mile_migrator, got %v", err)
+	}
+	_, err = loadMigrate(lookupMap(map[string]string{"MILE_DATABASE_MIGRATOR_URL": "://private-secret"}))
+	if err == nil || strings.Contains(err.Error(), "private-secret") {
+		t.Fatalf("unsafe validation error: %v", err)
+	}
+	var output bytes.Buffer
+	c := MigrateConfig{Env: "test", DatabaseURL: "postgres://mile_migrator:private-secret@localhost/mile"}
+	slog.New(slog.NewJSONHandler(&output, nil)).Info("configuration", "config", c)
+	if strings.Contains(output.String(), "private-secret") {
+		t.Fatal("migrate configuration leaked its URL into logs")
 	}
 }

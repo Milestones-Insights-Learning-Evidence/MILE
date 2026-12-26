@@ -13,12 +13,14 @@ This repository is the whole Community edition, and every file in it is MIT-lice
 | Path | License | Responsibility |
 | --- | --- | --- |
 | `cmd/mile/` | MIT | A thin `main` that calls `app.Main`. |
-| `app/` | MIT | Exported entry point: the `serve`, `version` and `help` commands (`migrate`, `backup`, `restore` and others in later phases). Background work runs inside `serve`; there is no separate worker process. |
+| `app/` | MIT | Exported entry point: the `serve`, `migrate`, `version` and `help` commands (`backup`, `restore` and others in later phases). Background work runs inside `serve`; there is no separate worker process. |
 | `extension/` | MIT | Exported bridge (`Bridge`, `Community()`) through which an edition built in another repository adds routes and features. The Community bridge adds nothing (ADR-06). |
 | `internal/config/` | MIT | Validated environment configuration (`MILE_*` only), timeout bounds, and `_FILE` secret loading. |
 | `internal/api/` | MIT | HTTP server, graceful drain lifecycle, security headers, request limits, and RFC 9457 Problem Details. |
 | `internal/observability/` | MIT | Structured JSON logging (`log/slog`) and instance-scoped Prometheus metrics (`mile_*`). |
-| `db/`, `ui/` | MIT | SQL migrations/queries (Phase 2) and static SvelteKit frontend (Phase 4). |
+| `internal/database/` | MIT | PostgreSQL connection pool, the start-up checks of the role and schema version, the migration runner behind `mile migrate`, and transactions with retry. The SQL migrations are embedded in the binary from `internal/database/migrations/`. |
+| `db/` | MIT | `SCHEMA.md` (the schema description), `roles.sql` (the database roles, run once by an administrator) and `test/schema_test.sh` (schema tests run as the real roles). SQLc query files will live in `db/query/` once the first queries are written. |
+| `ui/` | MIT | Static SvelteKit frontend (Phase 4). |
 | `deploy/`, `docs/` | MIT | Prometheus/Grafana monitoring assets, operational runbooks, ADRs, and governance documentation. See `docs/governance/LICENSING_BOUNDARIES.md` §2 for the exact per-path mapping. |
 | `test/extension-module/` | MIT | A separate Go module that CI builds from outside this repository to prove another repository can use `app` and `extension`. |
 
@@ -32,7 +34,7 @@ The Enterprise edition is not in this repository. It is built in a private repos
 | --- | --- | --- |
 | **Phase 0** | Repository foundation, licensing boundaries, ADRs, CI, and strict config loader | Realigned with plan v4.1 and merged; owner's open items in `docs/gates/phase-0.md` |
 | **Phase 1** | HTTP runtime (`mile serve`), graceful drain, RFC 9457 errors, `/healthz`, `/readyz`, `/metrics`, Prometheus/Grafana baseline, container image | Re-verified in CI: container smoke test and tests with no network; gate evidence in `docs/gates/phase-1.md` |
-| **Phase 2** | PostgreSQL persistence: schema, database roles, append-only protection, migrations, and SQLc adapters | Designed; not yet in the repository |
+| **Phase 2** | PostgreSQL persistence: schema, database roles, append-only protection, migrations, and SQLc adapters | In progress: schema, roles, append-only protection, embedded migrations (`mile migrate`) and the database connection in `serve` are in the repository and tested in CI on PostgreSQL 16 to 19; SQLc adapters not yet |
 | **Phase 3** | Authentication (Argon2id, sessions, CSRF, basic OIDC), roles and permissions, and first-run setup | Planned |
 | **Phase 4** | First usable workflow slice: the board, task versioning (`409`), and reason prompts on backward moves (`428`) | Planned |
 | **Phase 5** | Background work inside the server process: a PostgreSQL-backed job queue, scheduler, and notification outbox | Planned |
@@ -45,6 +47,7 @@ See [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) for full phase 
 ## Prerequisites & Building
 
 - **Go**: `1.26+` (see `go.mod`; module `github.com/Milestones-Insights-Learning-Evidence/MILE`)
+- **PostgreSQL**: 16, 17, 18 or 19. For development, Docker with Compose v2 runs one for you (see below).
 
 ### Build
 
@@ -60,24 +63,66 @@ go build -o bin/mile ./cmd/mile
 go test ./...
 ```
 
+The database integration tests skip unless `MILE_TEST_DATABASE_ADMIN_URL` is set. With the development database running (see below), `make test-db` runs them, and `make schema-test` runs the schema tests in `db/test/schema_test.sh` against a freshly migrated database.
+
 The race detector (`go test -race ./...`) needs cgo and a C compiler. CI runs it on Linux; on Windows without a C compiler, run it in a container:
 
 ```bash
 docker run --rm -v "${PWD}:/src" -v gomod:/go/pkg/mod -w /src golang:1.26 go test -race ./...
 ```
 
+### Local Development Database
+
+`deploy/docker-compose.yml` starts PostgreSQL on `127.0.0.1:5432` and, on first start, runs `db/roles.sql` to create the four MILE roles and an empty `mile` database. `deploy/dev.env` holds the matching connection URLs. Its passwords are fixed development-only values: never use them anywhere else.
+
+```bash
+make db-up                      # start PostgreSQL and wait until it is healthy
+make migrate                    # apply the embedded migrations as mile_migrator
+set -a; . deploy/dev.env; set +a
+go run ./cmd/mile serve         # connects as mile_app
+make db-down                    # stop it and DELETE the development database
+```
+
+Without `make`, the same steps are `docker compose -f deploy/docker-compose.yml up -d --wait`, then `go run ./cmd/mile migrate` and `go run ./cmd/mile serve` with `deploy/dev.env` loaded. Set `MILE_POSTGRES_IMAGE` before `make db-up` to try another supported PostgreSQL version.
+
 ### Run in a Container
+
+An operator does three things, in this order: create the database roles once, apply the migrations with `migrate`, then run `serve`. Each command connects as a different role, and `serve` refuses to start as the owner of the database or if the schema is behind.
 
 ```bash
 docker build -f deploy/Dockerfile --build-arg VERSION=dev -t mile:dev .
-mkdir -p secrets && openssl rand -hex 32 > secrets/mile_metrics_token
+
+# 1. Once, as the PostgreSQL administrator: create the four roles and the empty `mile` database.
+#    Generate a password for each role and keep them in your secret store.
+psql "postgres://ADMIN@DBHOST:5432/postgres" \
+  -v migrator_password="$MIGRATOR_PASSWORD" -v app_password="$APP_PASSWORD" \
+  -v retention_password="$RETENTION_PASSWORD" -v backup_password="$BACKUP_PASSWORD" \
+  -f db/roles.sql
+
+# 2. The connection URLs and the metrics token, as files readable by user 10001.
+mkdir -p secrets
+printf '%s' "postgres://mile_migrator:$MIGRATOR_PASSWORD@DBHOST:5432/mile?sslmode=verify-full" > secrets/mile_migrator_url
+printf '%s' "postgres://mile_app:$APP_PASSWORD@DBHOST:5432/mile?sslmode=verify-full" > secrets/mile_database_url
+openssl rand -hex 32 > secrets/mile_metrics_token
+
+# 3. Apply the migrations, as mile_migrator. Run this again after every upgrade; a rerun applies nothing.
+docker run --rm \
+  -e MILE_DATABASE_MIGRATOR_URL_FILE=/run/secrets/mile_migrator_url \
+  -v "$PWD/secrets/mile_migrator_url:/run/secrets/mile_migrator_url:ro" \
+  mile:dev migrate
+
+# 4. Serve, as mile_app.
 docker run --rm -p 127.0.0.1:8000:8000 \
+  -e MILE_DATABASE_URL_FILE=/run/secrets/mile_database_url \
   -e MILE_METRICS_TOKEN_FILE=/run/secrets/mile_metrics_token \
+  -v "$PWD/secrets/mile_database_url:/run/secrets/mile_database_url:ro" \
   -v "$PWD/secrets/mile_metrics_token:/run/secrets/mile_metrics_token:ro" \
   mile:dev
 ```
 
-The image listens on every interface of the container, so the metrics token is required; without it the container refuses to start and says how to fix it. `-p 127.0.0.1:8000:8000` keeps the port on this machine. Stop it with `docker stop -t 15` so it can finish draining. `make container-smoke` builds the image and runs the same smoke test as CI. See `docs/operations/monitoring.md` for details.
+Replace `ADMIN` and `DBHOST` with your server's administrator and host name; `DBHOST` must be reachable from inside the container (a container on the same Docker network, or the server's address, not `127.0.0.1`). Choose the `sslmode` your server supports; `verify-full` checks its certificate. `migrate` logs `"schema up to date"` with the schema version and the number of migrations it applied.
+
+The image listens on every interface of the container, so the metrics token is required; without it the container refuses to start and says how to fix it. `-p 127.0.0.1:8000:8000` keeps the port on this machine. Stop it with `docker stop -t 15` so it can finish draining. `make container-smoke` builds the image and runs the same smoke test as CI, which does all of the above against a throwaway PostgreSQL. See `docs/operations/monitoring.md` for details.
 
 ---
 
@@ -85,7 +130,8 @@ The image listens on every interface of the container, so the metrics token is r
 
 ### CLI Subcommands
 
-- `mile serve` *(default when no arguments are passed)*: Validates configuration and starts the HTTP runtime.
+- `mile serve` *(default when no arguments are passed)*: Validates configuration, connects to PostgreSQL as the application role, and starts the HTTP runtime. It refuses to start if the role is a superuser, owns the database or a table, or belongs to `mile_retention` or `mile_backup`, or if the schema is behind (run `mile migrate` first).
+- `mile migrate`: Applies the embedded schema migrations as the owner of the database, `mile_migrator` (`MILE_DATABASE_MIGRATOR_URL`). It refuses a superuser or any role that does not own the database. Safe to run again: a rerun applies nothing.
 - `mile version`: Prints the version and edition (`community` for this repository's binary) without loading environment configuration.
 - `mile help`: Prints command usage.
 
@@ -103,7 +149,9 @@ Secret-capable settings support `*_FILE` variants (up to 64 KiB, trailing `\r\n`
 | `MILE_LOG_LEVEL` | Yes | `INFO` | Minimum structured JSON log level: `DEBUG`, `INFO`, `WARN`, or `ERROR`. |
 | `MILE_APP_DOMAIN` | Yes | `localhost` | Public hostname (without scheme or path). Must not be `localhost` / loopback when `MILE_ENV=production`. |
 | `MILE_HTTP_ADDR` | Yes | `127.0.0.1:8000` | TCP `host:port` bind address (`1–65535`). |
-| `MILE_DATABASE_URL` | Yes | *(empty)* | PostgreSQL connection URL (`postgres://` or `postgresql://`). Validated when set; required starting in Phase 2. |
+| `MILE_DATABASE_URL` | Yes | *(none; required)* | PostgreSQL connection URL (`postgres://` or `postgresql://`) for `mile serve`. Required since Phase 2. Must connect as the application role, `mile_app` (created by `db/roles.sql`). |
+| `MILE_DATABASE_MIGRATOR_URL` | Yes | *(none; required by `migrate`)* | PostgreSQL connection URL for `mile migrate`, which reads only this setting. Must connect as the owner of the database, `mile_migrator`; never as a superuser. |
+| `MILE_DATABASE_MAX_CONNS` | Yes | `10` | The most connections `mile serve` opens to PostgreSQL, from `2` to `100`. Provisional default; final sizing in Phase 8. |
 | `MILE_LICENSE_FILE` | No *(is a path)* | `/etc/mile/mile_enterprise.lic` | Path to the Enterprise `.lic` file (verified in Phase 9). |
 | `MILE_METRICS_TOKEN` | Yes | *(empty)* | Bearer token protecting `/metrics`. Must be `>= 32` non-whitespace characters when `MILE_ENV=production` or when `MILE_HTTP_ADDR` binds beyond loopback. |
 | `MILE_HTTP_READ_TIMEOUT_SEC` | Yes | `10` | Maximum duration (seconds) for reading an entire request. |
@@ -125,13 +173,13 @@ curl -i http://127.0.0.1:8000/healthz
 # HTTP/1.1 200 OK
 # {"status":"ok"}
 
-# 2. Readiness check (discloses Phase 1 scope)
+# 2. Readiness check: pings PostgreSQL; 503 (application/problem+json) if it is unreachable or the server is draining
 curl -i http://127.0.0.1:8000/readyz
 # HTTP/1.1 200 OK
-# {"scope":"http-runtime","status":"ready"}
+# {"scope":"database","status":"ready"}
 
 # 3. Prometheus metrics (unauthenticated on loopback in development when MILE_METRICS_TOKEN is unset)
-curl -s http://127.0.0.1:8000/metrics | grep -E "^mile_(build_info|process_start_time_seconds|http_)"
+curl -s http://127.0.0.1:8000/metrics | grep -E "^mile_(build_info|process_start_time_seconds|http_|db_pool_)"
 ```
 
 When `MILE_METRICS_TOKEN` is configured:

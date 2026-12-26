@@ -1,6 +1,6 @@
 # MILE (Milestones, Insight, Learning & Evidence) Operations & Monitoring Guide
 
-This document defines the Phase 1 observability contract for **MILE (Milestones, Insight, Learning & Evidence)**, including health and readiness semantics, Prometheus metric definitions, label-cardinality and privacy protections, structured JSON logging rules, and alert troubleshooting runbooks.
+This document defines the observability contract (Phase 1, extended for the database in Phase 2) for **MILE (Milestones, Insight, Learning & Evidence)**, including health and readiness semantics, Prometheus metric definitions, label-cardinality and privacy protections, structured JSON logging rules, and alert troubleshooting runbooks.
 
 Monitoring is a first-class Community capability (per `docs/IMPLEMENTATION_PLAN.md` Section 6.3). Every operator can inspect service health, HTTP behavior, and runtime resource usage without an Enterprise license.
 
@@ -8,10 +8,10 @@ Monitoring is a first-class Community capability (per `docs/IMPLEMENTATION_PLAN.
 
 ## 1. Health, Readiness, and Metrics Endpoints
 
-| Endpoint | Methods | Purpose | Phase 1 Behavior |
+| Endpoint | Methods | Purpose | Behavior |
 | --- | --- | --- | --- |
 | `/healthz` | `GET`, `HEAD` | Process liveness probe | Returns `200 OK` with `{"status":"ok"}` as long as the HTTP server process is alive—even while draining during graceful shutdown. Do not point load-balancer traffic routing solely at `/healthz` if graceful drain isolation is required. |
-| `/readyz` | `GET`, `HEAD` | Traffic readiness probe | Returns `200 OK` with `{"status":"ready","scope":"http-runtime"}` during normal operation. Immediately switches to `503 Service Unavailable` (`application/problem+json`) when shutdown draining begins (`BeginShutdown()`). In Phase 2+, `/readyz` expands to verify PostgreSQL connectivity. |
+| `/readyz` | `GET`, `HEAD` | Traffic readiness probe | Pings PostgreSQL on every request, with a short timeout. Returns `200 OK` with `{"scope":"database","status":"ready"}` when the database answers. Returns `503 Service Unavailable` (`application/problem+json`) when it does not (the cause goes to the server log as `"readiness check failed"`, never to the probe), and immediately when shutdown draining begins (`BeginShutdown()`). A database outage therefore takes the instance out of rotation without restarting it; `/healthz` stays `200`. |
 | `/metrics` | `GET`, `HEAD` | Prometheus & OpenMetrics scrape endpoint | Exposes application, Go runtime, and OS process metrics from an instance-scoped Prometheus registry. Protected by loopback/token authorization rules (see below). |
 
 ### `/metrics` Authorization Rules
@@ -34,11 +34,12 @@ A container that serves published traffic must bind beyond loopback, so **the to
 - `deploy/Dockerfile` exposes port `8000` and ships a `HEALTHCHECK` against `/healthz`. Because `/healthz` stays `200` while the process drains, orchestrators that need drain-aware routing must probe `/readyz` instead.
 - On `SIGTERM` the server drains for up to `MILE_HTTP_SHUTDOWN_TIMEOUT_SEC` (10 seconds by default). Docker kills a container 10 seconds after `SIGTERM` by default, so allow longer: `docker stop -t 15`, or `stop_grace_period: 15s` in Compose.
 - Build with `--build-arg VERSION=<version>` so `mile version` and `mile_build_info` report it. `make container-smoke` builds the image and runs `deploy/smoke-test.sh`, the check CI runs on every pull request.
-- `deploy/docker-compose.yml` publishes PostgreSQL on `127.0.0.1` only; its fixed development password must never be exposed on a routable interface.
+- `serve` also needs `MILE_DATABASE_URL` (or `MILE_DATABASE_URL_FILE`, which keeps the password out of `docker inspect`) connecting as the application role `mile_app`, and a schema brought up to date by `mile migrate`. Without them it exits at startup with an error that names the problem: the role it connects as, or that `mile migrate` must run first.
+- `deploy/docker-compose.yml` publishes PostgreSQL on `127.0.0.1` only; its fixed development passwords must never be exposed on a routable interface.
 
 ---
 
-## 2. Metric Catalog (Phase 1 Baseline)
+## 2. Metric Catalog
 
 ### Application Metrics (`internal/observability/metrics.go`)
 
@@ -49,6 +50,16 @@ A container that serves published traffic must bind beyond loopback, so **the to
 | `mile_http_requests_total` | Counter | `route`, `method`, `status` | Total completed HTTP requests. |
 | `mile_http_request_duration_seconds` | Histogram | `route`, `method` | HTTP request execution latency in seconds using standard Prometheus buckets (`0.005` to `10` seconds). |
 | `mile_http_requests_in_flight` | Gauge | *(none)* | Number of HTTP requests currently executing inside the server middleware. |
+
+### Database Pool Metrics (`mile_db_pool_*`, Phase 2)
+
+`mile serve` exports the statistics of its PostgreSQL connection pool, read at each scrape, under the `mile_db_pool_` prefix: the pool's maximum size (`MILE_DATABASE_MAX_CONNS`), connections in use, idle and being opened, connections borrowed, borrows that had to wait for a free connection and the time spent waiting, borrows abandoned, and connections opened and closed. The only labels are fixed sets (connection state, close reason), never anything taken from a request. The exact metric names are defined in `internal/database/metrics.go`; list them with:
+
+```bash
+curl -s -H "Authorization: Bearer $MILE_METRICS_TOKEN" http://127.0.0.1:8000/metrics | grep '^# HELP mile_db_pool_'
+```
+
+The default pool size of 10 is provisional; Phase 8 sizes it from these series. Connections in use staying at the maximum, or a rising count of waits, means requests are queuing for a connection.
 
 ### Standard Runtime Collectors
 
@@ -89,8 +100,11 @@ All logs are written as single-line JSON records to `stderr` via Go's `log/slog.
 
 ## 4. Local Monitoring Quickstart
 
-1. Start the MILE HTTP runtime:
+1. Start the development database, apply the migrations, and start the MILE HTTP runtime (see `README.md`, Local Development Database):
    ```bash
+   make db-up
+   make migrate
+   set -a; . deploy/dev.env; set +a
    go run ./cmd/mile serve
    ```
 2. Start Prometheus using the shipped configuration:
@@ -141,7 +155,7 @@ which is why they are not used here.
      jq 'select(.status >= 500 or .msg == "HTTP handler panicked")' /var/log/mile/mile.log
      ```
   3. Use the `request_id` from affected client error responses (`application/problem+json`) to locate the exact server log entry.
-  4. In Phase 2+, verify PostgreSQL connectivity and pool saturation metrics.
+  4. Check PostgreSQL: `GET /readyz` returns `503` while the database is unreachable, and the log carries `"msg":"readiness check failed"` with the cause. Check pool saturation in the `mile_db_pool_*` series: connections in use at the maximum, or a rising count of waits for a free connection.
 
 ### `MILEHighRequestLatencyP95`
 
@@ -150,7 +164,7 @@ which is why they are not used here.
 - **Triage Steps**:
   1. Open the **HTTP Request Latency (p50 / p95 / p99 by Route)** panel in Grafana (`uid: mile-phase1-runtime`) to identify which `route` is slow.
   2. Inspect **Process CPU & GC Pause Duration** and **Memory Allocation & Resident Heap** to rule out host CPU throttling or memory pressure.
-  3. Correlate with **In-Flight HTTP Requests** to determine whether latency is caused by traffic saturation or downstream dependency contention (PostgreSQL, from Phase 2).
+  3. Correlate with **In-Flight HTTP Requests** to determine whether latency is caused by traffic saturation or downstream dependency contention: for PostgreSQL, compare the `mile_db_pool_*` time spent waiting for a free connection with the latency.
 
 ### `MILEFrequentProcessRestarts`
 

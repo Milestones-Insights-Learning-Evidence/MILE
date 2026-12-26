@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/extension"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/observability"
@@ -20,7 +22,14 @@ type Options struct {
 	MetricsToken string
 	MaxBodyBytes int64
 	Extension    extension.Bridge
+	// Ready reports whether the database answers. Nil means readiness covers
+	// the HTTP runtime only, as in tests that run without a database.
+	Ready func(context.Context) error
 }
+
+// readyTimeout bounds the readiness check, so a database that hangs makes
+// /readyz fail quickly instead of holding the probe open.
+const readyTimeout = 2 * time.Second
 
 type App struct {
 	handler  http.Handler
@@ -43,9 +52,19 @@ func New(options Options) *App {
 			writeProblem(w, r, http.StatusServiceUnavailable, "The service is draining requests.")
 			return
 		}
-		// Phase 1 has no database or queue adapters. Later phases must include
-		// readiness checks for every installed dependency.
-		writeJSON(w, r, map[string]string{"status": "ready", "scope": "http-runtime"})
+		if options.Ready == nil {
+			writeJSON(w, r, map[string]string{"status": "ready", "scope": "http-runtime"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
+		defer cancel()
+		if err := options.Ready(ctx); err != nil {
+			// The cause goes to the log; the probe learns only that the database is down.
+			options.Logger.Warn("readiness check failed", "error", err)
+			writeProblem(w, r, http.StatusServiceUnavailable, "The database is not reachable.")
+			return
+		}
+		writeJSON(w, r, map[string]string{"status": "ready", "scope": "database"})
 	}))
 	mux.HandleFunc("/metrics", getOnly(authorizeMetrics(options.MetricsToken, options.Metrics.Handler())))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

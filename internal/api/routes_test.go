@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -63,6 +64,41 @@ func TestEndpointsAndReadiness(t *testing.T) {
 	app.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatal("draining must not mark the live process as dead")
+	}
+}
+
+func TestReadinessFollowsTheDatabase(t *testing.T) {
+	var logs bytes.Buffer
+	options := testOptions(&logs)
+	var down error
+	options.Ready = func(ctx context.Context) error {
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("the readiness check must run with a deadline")
+		}
+		return down
+	}
+	app := New(options)
+
+	rr := httptest.NewRecorder()
+	app.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"scope":"database"`) {
+		t.Fatalf("database up: status %d, body %q", rr.Code, rr.Body.String())
+	}
+
+	down = errors.New("dial tcp 10.0.0.5:5432: connection refused (private detail)")
+	rr = httptest.NewRecorder()
+	app.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	assertProblem(t, rr, http.StatusServiceUnavailable)
+	if strings.Contains(rr.Body.String(), "private detail") {
+		t.Fatal("the readiness response repeated the database error")
+	}
+	if !strings.Contains(logs.String(), "readiness check failed") {
+		t.Fatal("the cause of a failed readiness check must be logged")
+	}
+	rr = httptest.NewRecorder()
+	app.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatal("a database outage must not mark the live process as dead")
 	}
 }
 

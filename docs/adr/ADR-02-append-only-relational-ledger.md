@@ -38,7 +38,7 @@ The Phase 0 review found four gaps in the specifications: two names for the dura
 
 - **Supersedes:** the claim in Blueprint v1.0 and `IMS-GOV-01` §5.1 that replacing `intern_id` with a salted SHA-256 hash, while keeping task titles, timestamps and transition histories indefinitely, makes records anonymous. A rare task, an exact time or a small cohort can identify a person without a name (EDPB Guidelines 01/2025 on pseudonymisation).
 
-**4.1 Retention is finite and cannot be switched off (D9, DEC22, DEC62).** The clock starts when a membership ends. Working evidence is erased 12 months after that by default, configurable from 1 to 120 months. The review record has its own period of 1 to 120 months, whose default is open (O59). Plan section 4.3 holds the full table, including accounts, operational rows and logs.
+**4.1 Retention is finite and cannot be switched off (D9, DEC22, DEC62).** The clock starts when a membership ends. Working evidence is erased 12 months after that by default, configurable from 1 to 120 months. The review record has its own period of 1 to 120 months, 12 by default (O59). Plan section 4.3 holds the full table, including accounts, operational rows and logs.
 
 **4.2 Four database roles (plan section 4.6, O66).**
 

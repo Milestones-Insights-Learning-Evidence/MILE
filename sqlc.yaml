@@ -5,7 +5,7 @@ version: "2"
 sql:
   - engine: "postgresql"
     queries: "db/query"
-    schema: "db/migrations"
+    schema: "internal/database/migrations"
     gen:
       go:
         package: "db"

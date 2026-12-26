@@ -1,6 +1,6 @@
 # ADR-07: Boards, columns, moves, blocking and task closure
 
-- Status: Accepted, 15 November 2026. Revised the same day after the schema audit. Section 13 lists what still needs confirming.
+- Status: Accepted, 15 November 2026. Revised the same day after the schema audit. The rules of section 13 were confirmed by the owner on 20 December 2026 (O60).
 - Decisions: DEC48, DEC49, DEC50, DEC53, DEC66, DEC69, DEC78, DEC79, DEC80, DEC81 (decisions workbook v8)
 - Plan: implementation plan v4.0, sections 3.2, 3.3 and 5.1; needed before the Phase 2 schema
 
@@ -94,9 +94,9 @@ A forward move of any distance needs no reason. A backward move is held until th
 - A task write takes a shared lock on its board, so a version switch and a card write cannot cross. When the two meet, PostgreSQL may report a deadlock or a serialization failure; the application retries the request.
 - Event times come from the database clock at the moment of the write, and never run backwards within one task.
 
-### 13. To confirm
+### 13. Rules chosen to fill gaps
 
-These rules were chosen to fill gaps and have not been confirmed one by one (O60):
+These rules were chosen to fill gaps in the decisions. The owner confirmed all seven on 20 December 2026 (O60):
 
 1. A closed task can never change.
 2. A task in a terminal column cannot be abandoned.
