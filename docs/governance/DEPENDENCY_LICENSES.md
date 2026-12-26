@@ -28,7 +28,7 @@ Because `docs/IMPLEMENTATION_PLAN.md` §8 requires the shipped dependency licenc
 ### 2.2 Non-Distributed Build, Code-Generation, and CI Tools
 - **Definition:** Standalone developer and CI executables invoked during build, code generation, linting, or testing whose own source code is **not** linked into the compiled `mile` binary (unless a runtime library package is separately imported in `go.mod`).
 - **Examples:**
-  - `sqlc` (`MIT`) — generates pure Go source code in `internal/db/` from SQL queries.
+  - `sqlc` (`MIT`) — generates pure Go source code in `internal/db/` from SQL queries. Run from the pinned image `sqlc/sqlc:1.32.0`, with no network.
   - `staticcheck` (`MIT`) — static analysis CLI run in CI.
   - `govulncheck` (`BSD-3-Clause`) — Go vulnerability scanner CLI run in CI.
   - `google/go-licenses` (`Apache-2.0`) — license verification CLI run in CI.
