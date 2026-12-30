@@ -1,6 +1,6 @@
 # ADR-07: Boards, columns, moves, blocking and task closure
 
-- Status: Accepted, 15 November 2026. Revised the same day after the schema audit. The rules of section 13 were confirmed by the owner on 20 December 2026 (O60).
+- Status: Accepted, 15 November 2026. Revised the same day after the schema audit. The rules of section 13 were confirmed by the owner on 20 December 2026 (O60). Extended 29 December 2026 by ADR-09: a column can be timed, and a task has a due date whose changes are recorded as edits.
 - Decisions: DEC48, DEC49, DEC50, DEC53, DEC66, DEC69, DEC78, DEC79, DEC80, DEC81 (decisions workbook v8)
 - Plan: implementation plan v4.0, sections 3.2, 3.3 and 5.1; needed before the Phase 2 schema
 
