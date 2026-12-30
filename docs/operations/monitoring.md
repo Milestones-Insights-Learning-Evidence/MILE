@@ -80,7 +80,7 @@ To prevent cardinality explosions and protect intern/mentor privacy (`docs/IMPLE
 
 In MILE's workflow engine (Phase 4+):
 - **`409 Conflict`** indicates a stale board version when two users mutate a task concurrently.
-- **`428 Precondition Required`** indicates a backward move held until the person making it picks a reason code. Nothing is committed until they do. (Whether a time overrun or repeated blocking also prompts is open item O31.)
+- **`428 Precondition Required`** indicates a backward move held until the person making it picks a reason code. Nothing is committed until they do. From Phase 5 it also answers a person who still owes a reason for an unusual time (ADR-09). Whether repeated blocking also prompts is open item O31.
 - Neither `409` nor `428` is a system fault. Dashboards (`deploy/monitoring/grafana-dashboard.json`) and alert rules (`deploy/monitoring/alerts.yml`) separate `409|428` domain responses from other `4xx` client errors and `5xx` server faults.
 
 ---

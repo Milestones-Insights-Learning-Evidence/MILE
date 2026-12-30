@@ -2,7 +2,7 @@
 
 - Status: Draft for Phase 2, 23 December 2026. Phase 8 updates it and adds the operator hardening guide (plan Phase 8, O18).
 - Required by: plan Phase 2, "Write the threat model from the inventory (DEC45, O18)", and the Phase 2 gate.
-- Sources: `docs/IMPLEMENTATION_PLAN.md` v4.1 (cited as "plan"), `docs/data-handling.md` draft 0.1 ("data-handling"), `SECURITY.md`, ADR-01 to ADR-08, `db/SCHEMA.md`, `db/roles.sql`, the migrations in `internal/database/migrations/`, `internal/config`, `internal/api`, `internal/database`, `deploy/Dockerfile`, `docs/operations/monitoring.md`, and the Phase 0 and Phase 1 gate records.
+- Sources: `docs/IMPLEMENTATION_PLAN.md` v4.1 (cited as "plan"), `docs/data-handling.md` draft 0.1 ("data-handling"), `SECURITY.md`, ADR-01 to ADR-09, `db/SCHEMA.md`, `db/roles.sql`, the migrations in `internal/database/migrations/`, `internal/config`, `internal/api`, `internal/database`, `deploy/Dockerfile`, `docs/operations/monitoring.md`, and the Phase 0 and Phase 1 gate records.
 
 This document is for two readers: a maintainer deciding how to build a feature safely, and a customer's security reviewer deciding whether to run MILE. It does not add decisions. Where the sources leave something undecided, section 8 lists it as an open question.
 
@@ -166,7 +166,7 @@ Asset codes refer to section 3. "P*n*" is a plan phase.
 | ID | STRIDE | Threat | Assets | Mitigation (where) | Status | Residual risk |
 | --- | --- | --- | --- | --- | --- | --- |
 | T1 | S | Password guessing and credential stuffing | C3, K11 | Argon2id, rate limits on sign-in (App; plan D4, Phase 3) | Planned (P3) | Rate limits are in memory (plan Phase 3), so they reset on restart and are per process. |
-| T2 | S | Stolen or fixed session | C1 to C3 | Server-side sessions stored as hashes, secure cookies, revocation on deactivation and on secret rotation (App, DB; DEC65, ADR-08 §1) | Planned (P3) | `Strict-Transport-Security` is sent only when the request reaches `serve` over TLS (`internal/api`); behind a TLS-terminating proxy the proxy must send it (TM-12). |
+| T2 | S | Stolen or fixed session | C1 to C3 | Server-side sessions stored as hashes, secure cookies, revocation on deactivation and on secret rotation (App, DB; DEC65, ADR-08 §1) | Token hashes, expiry and the end of access on deactivation schema-tested; the rest planned (P3) | `Strict-Transport-Security` is sent only when the request reaches `serve` over TLS (`internal/api`); behind a TLS-terminating proxy the proxy must send it (TM-12). |
 | T3 | S | Takeover of a fresh installation before setup | All | Installation-local bootstrap secret; atomic first-admin creation (App; plan Phase 3) | Planned (P3) | Operator must protect the bootstrap secret (`SECURITY.md` §7). |
 | T4 | S | Account takeover through OIDC linking | C3 | One provider; link by verified email; local administrator login always remains; no IdP tokens kept (DEC23, DEC59) | Planned (P3) | MILE trusts the provider's email verification. |
 | T5 | T | Cross-site request forgery; clickjacking | C1 | CSRF protection (P3). `X-Frame-Options: DENY`, CSP `frame-ancestors 'none'` (App) | Headers tested; CSRF planned (P3) | |
@@ -181,9 +181,10 @@ Asset codes refer to section 3. "P*n*" is a plan phase.
 | T14 | I | Formula injection in CSV exports | C1 | Exports protected against formula injection; streamed, not stored (plan Phase 6) | Planned (P6) | |
 | T15 | D | Slow or oversized requests | Availability | Read, header, write and idle timeouts; 1 MiB body limit; 1 MiB header limit (Config, App) | Tested | Volume attacks are out of scope (`SECURITY.md` §9). |
 | T16 | E | Intern settles their own reason, approves their own block, is their own mentor, closes or rescopes their task | I5 | Triggers (DB; `db/SCHEMA.md`) | Schema-tested | |
-| T17 | E | Role escalation through role assignment | C1 to C3 | Assignment rules; `account.role_change` audited (App, DB; plan Phase 3) | Planned (P3) | |
+| T17 | E | Role escalation through role assignment | C1 to C3 | Assignment rules; no one changes their own roles, and the last administrator stays (`docs/permissions.md` rule 9); `account.role_change` audited (App, DB; plan Phase 3) | Rule 9 schema-tested; the rest planned (P3) | |
 | T18 | E | Administrator switches off retention, the settings change log or an intern's view of their evidence | I7, I8 | Protected settings cannot be switched off (DEC22); retention limited to 1 to 120 months by the database (`setting_limits`) | Limits schema-tested; settings framework planned (P3) | |
 | T19 | T | Administrator moves a cohort's dates or a membership's leaving date to cause early erasure | C1, C2, I8 | Cohort at most five years; membership cannot end after its cohort (DB; O64). `membership.change` is audited. Legal hold (P7) | Partly schema-tested | No audited action exists for a change of cohort dates (TM-11). |
+| T62 | I | An intern learns a time limit from a response, a `409` or `428`, a live update, a notification, an export or the timing of a reminder | C1 | Limits are stored apart from the task, need their own permission, and never change the task version; reminders go to mentors only (App, DB; ADR-09 §7 to §9) | Designed (P5) | An intern can guess a limit from which tasks were questioned. |
 
 ### 5.2 TB2: `serve` and PostgreSQL
 
@@ -354,13 +355,13 @@ Known limits, stated in the sources:
 | TM-6 | How `restore` and `verify-backup` establish that a backup file came from this installation; and how a change of the configured backup public key is noticed. | T45 | P7 |
 | TM-7 | Should the erasure log be writable only through the `log_erasure` trigger with the owner's rights, as the settings change log is, instead of a direct `INSERT` grant to `mile_retention`? | T44, 6.5 | P7 |
 | TM-8 | How the restore's replay deletes pass the append-only and erasure-log triggers. The role is settled: `mile_migrator` runs `restore` (owner, 26 December 2026; ADR-02 §4.2). | T43 | P7 |
-| TM-9 | Which clock decides retention expiry, reminder times, session and link expiry. Plan 3.6 names event times, durations, the undo window and review cutoffs. | 6.6 | P3, P5, P7 |
+| TM-9 | Which clock decides retention expiry and reminder times. Session and link expiry are settled: the database clock (`0008_identity`). Plan 3.6 names event times, durations, the undo window and review cutoffs. | 6.6 | P5, P7 |
 | TM-10 | How the server learns the client's address behind a reverse proxy for sessions and sign-in audit entries (DEC71), and which proxies it trusts. | T13 | P3 |
 | TM-11 | Should a change of a cohort's dates be an audited action? It moves the retention clock; `membership.change` covers memberships only. | T19 | P3 or P7 |
 | TM-12 | The hardening guide must say that a TLS-terminating proxy sends `Strict-Transport-Security`, since `serve` sends it only on direct TLS. | T2 | P8 |
 | TM-13 | Where the `mile_migrator` credential is kept: present only while `migrate` runs, never in the environment of `serve`. The automatic backup before every migration (plan 4.5) also needs the backup credential at that time. | T39 | P8 |
 | TM-14 | Time synchronisation of the database host as a stated operator duty. | 6.6 | P8 |
-| TM-15 | The permissions matrix. T9, T10 and T17 depend on it; this model is updated when it exists. | T9, T10, T17 | P3 |
+| TM-15 | **Closed: agreed by the owner on 28 December 2026.** The permissions matrix is `docs/permissions.md`, and `internal/authz` is tested against it. T9, T10 and T17 stay planned until the services call it. | T9, T10, T17 | P3 |
 | TM-16 | The operator hardening guide (O18), which takes TM-1, TM-12, TM-13 and TM-14 and the operator duties in `SECURITY.md` §7. | All | P8 |
 
 ## 9. When to update this document

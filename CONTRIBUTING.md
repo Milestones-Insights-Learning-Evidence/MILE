@@ -15,7 +15,8 @@ This repository is the whole Community edition, and every file in it is MIT-lice
 | `cmd/mile/` | Community (MIT) | A thin `main` that calls `app.Main`. |
 | `app/` | Community (MIT) | Exported entry point: `serve`, `migrate`, `version`, `help` (`backup`, `restore` and others in later phases). |
 | `extension/` | Community (MIT) | Exported bridge for editions built in other repositories. Part of the public API: see §4. |
-| `internal/` | Community (MIT) | Today: `config`, `api`, `observability`, `database`. Planned (plan §6.1): `auth`, `workflow`, `reason`, `hr`, `jobs`, `notify`, `retention`, `backup`, `realtime`. |
+| `internal/` | Community (MIT) | Today: `config`, `api`, `observability`, `database`, `auth`, `authz`. Planned (plan §6.1): `workflow`, `reason`, `hr`, `jobs`, `notify`, `retention`, `backup`, `realtime`. |
+| `internal/authz/` | Community (MIT) | Who may do what. To change a permission, change the table in `docs/permissions.md` first; a test compares the two. |
 | `internal/database/` | Community (MIT) | PostgreSQL connection pool, the start-up checks of the role and schema version, the migration runner behind `mile migrate`, and transactions with retry. The SQL migrations live in `internal/database/migrations/` and are embedded in the binary with Go's `embed` (no Goose). |
 | `db/` | Community (MIT) | `SCHEMA.md` (the schema description), `roles.sql` (the database roles, run once by an administrator) and `query/` (SQL queries). |
 | `internal/db/` | Community (MIT) | Go generated from `db/query/` by sqlc. Never edit it: change the query and run `make generate`. |

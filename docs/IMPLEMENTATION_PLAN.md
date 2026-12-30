@@ -1,7 +1,7 @@
 # MILE - Production Implementation Plan
 
 Version: 4.1
-Updated: 2026-12-26
+Updated: 2026-12-29
 Status: Phases 0, 1 and 2 are merged and CI passes (`docs/gates/`). Phase 3, sign-in and first-run setup, is next.
 
 > **Naming.** The product is MILE (Milestones, Insight, Learning & Evidence). It replaces MOAJ (DEC83). Phase 0 renames everything that still says MOAJ, in one change. The Phase 2 schema already uses the `mile` prefix. This plan writes subcommands without the binary name.
@@ -29,7 +29,8 @@ Do not silently resolve conflicts by mixing incompatible requirements. Record th
 | Phase 0, foundation | Merged 11 December 2026; CI passes. The comparison with decisions workbook v9 remains (`docs/gates/phase-0.md`). | Finish the comparison. |
 | Phase 1, HTTP runtime | Re-verified and merged 16 December 2026; CI passes (`docs/gates/phase-1.md`). | None. |
 | Phase 2, persistence | Merged 26 December 2026 (PRs #5 and #6); CI passes (`docs/gates/phase-2.md`). | None. |
-| Phases 3 to 10 | Not started. | Phase 3: write the permissions matrix first. |
+| Phase 3, sign-in and setup | Started. The permissions matrix is agreed (`docs/permissions.md`), and `internal/authz` decides access from it. Migration `0008` holds roles, sessions and sign-in links, and `internal/auth` hashes passwords and makes tokens. | First-run setup and sign-in. |
+| Phases 4 to 10 | Not started. | |
 | Validation track | Not started. It was due to start with Phase 2. | Start with Phase 3. |
 
 | Document | State |
@@ -39,10 +40,11 @@ Do not silently resolve conflicts by mixing incompatible requirements. Record th
 | ADR-04, ADR-05, ADR-06 | Written (Phase 0). |
 | ADR-07, boards, columns and moves | Accepted 15 November. Its seven gap-filling rules were confirmed on 20 December (O60), and forward undo on 5 December (O63). |
 | ADR-08, secrets and keys | Accepted 15 November. The public backup key and the backup role were confirmed on 20 December (O61, O66). |
+| ADR-09, task timing | Accepted 29 December (O67 to O69). Built in Phases 4 and 5. |
 | Data Handling and Integrity | Draft 0.1, with the data inventory. Final version in Phase 7. |
 | `db/SCHEMA.md` | Current with the migrations. |
 | Threat model | Draft of 23 December 2026 (`docs/threat-model.md`), with questions TM-1 to TM-16. TM-1 and TM-2 are closed; each other one names the phase that settles it. Updated in Phase 8 (O18). |
-| Permissions matrix | Phase 3. DEC68 is its starting point. |
+| Permissions matrix | Agreed 28 December 2026 (`docs/permissions.md`, decisions PM-1 to PM-6). |
 
 The eight points O59 to O66 are answered. Each took the recommended answer, which the design already assumed, except that O62 adds PostgreSQL 19 to the supported versions. Section 10 lists them.
 
@@ -54,7 +56,7 @@ The eight points O59 to O66 are answered. Each took the recommended answer, whic
 | --- | --- |
 | Editions | Community: MIT, free, unlimited interns, one department, free support. Enterprise: paid, private code (DEC1 to DEC5, DEC29, DEC36, DEC37). |
 | Stays free | The board, tasks, tags, reason capture, confirmation, undo, history, local sign-in, basic OIDC, the progress view for one cohort, snapshot freezing and amendments, notebooks, retention and erasure, an intern's view of their own evidence, CSV and JSON export, monitoring, Slack and email notifications, scaling to several server processes, the S3 backup target (DEC20, DEC54). |
-| Paid | Several departments and cross-department dashboards; comparing cohorts; SAML, SCIM, role and group mapping, several identity providers, SSO-only enforcement, policy-based access; the branded PDF review pack and mentor sign-off; audit retention beyond 12 months and audit streaming; branding; connectors (DEC20, DEC23, DEC54, DEC57). The final list and prices are O6. |
+| Paid | Several departments and cross-department dashboards; comparing cohorts; SAML, SCIM, role and group mapping, several identity providers, SSO-only enforcement, custom roles (O70), policy-based access; the branded PDF review pack and mentor sign-off; audit retention beyond 12 months and audit streaming; branding; connectors (DEC20, DEC23, DEC54, DEC57). The final list and prices are O6. |
 | Licence | An offline signed file holding customer, slots, edition and expiry; no network call. A 14-day grace period after expiry, then paid features become read-only. Data, exports and administrator recovery are never locked (DEC43). |
 | Slots | Enterprise only. Reusable, measured by peak use in fixed bands (DEC19). A slot is used by each person with at least one active intern membership. One shared pool per licence, with an optional cap per department. A scheduled cohort that would exceed the limit gives a warning; the block applies to adding interns only, never to existing data (DEC43, DEC76, DEC77). |
 | First build | The Kanban board and a department progress view. No connectors and no AI (DEC8, DEC9). |
@@ -69,7 +71,8 @@ ADR-07 holds the full rules.
 | Boards | One board per cohort inside the department, on one version of a workflow definition. Mentors filter it by intern (DEC48). |
 | Workflow versions | Every column edit creates a new, immutable version. A board moves to it through an explicit column map, and each open card gets a remap event that is never backward (DEC78). A column holding cards cannot be removed unless the map moves them (DEC79). |
 | Tasks | One assignee per task, an intern, with reassignment history; evidence follows the assignee at the time of each event. Each membership names its mentors. A card can be moved by its assignee, that intern's mentors and administrators. Interns can create tasks for themselves (DEC50). |
-| Task content | Plain-text comments and links; no file attachments in the first release (DEC56). An optional external reference and an optional time allowance (DEC9, O31). Typed text is limited to a closed list of fields (DEC66). |
+| Task content | Plain-text comments and links; no file attachments in the first release (DEC56). An optional external reference, time estimate and due date (DEC9, ADR-09). Typed text is limited to a closed list of fields (DEC66). |
+| Task timing | An administrator marks the columns where work time runs. A mentor can set a minimum and a maximum work time on a task; the intern cannot see them. When finished work was too short, too long or overdue, the move is kept and the person who made it must choose a reason before changing anything else. MILE times the card, not the person, and the result is a question, never a finding (ADR-09). |
 | Skill tags | Each task needs at least one tag; "General" is seeded and pre-selected (D7). Tag changes are kept as history, because tags decide which skill a reason counts against. |
 | Text edits | Who changed a task's text, when, and which fields is recorded. The old text is not kept. |
 | Backward moves | Columns have an order, and one or more are terminal. A move to an earlier column, or out of a terminal column, is backward (DEC49). The move is held until the person who made it picks a reason. |
@@ -88,7 +91,7 @@ ADR-07 holds the full rules.
 | Flags | `counts`, `does_not_count`, `partly_counts`, plus `needs_confirmation`. `partly_counts` is a third group shown beside the other two, never a fraction or a weight (DEC51). |
 | Confirmation | A reason marked `needs_confirmation` chosen by an intern is pending until a mentor confirms or rejects it. A rejection requires a reason from the mentor list. Pending moves are shown as awaiting confirmation and are not counted either way. Any mentor of that intern can confirm; a reminder goes out after 2 working days; a department administrator can confirm after 5 (DEC28, DEC53). A reason chosen by a mentor or administrator is final when chosen. An intern can never settle their own reason. The intern sees the state of each of their own reasons, including a rejection and the reason that replaced it. |
 | Undo | The mover can undo within 1 minute (admin-adjustable). It is stored as a linked pair and never deletes history; HR sees the move as undone. It is refused with `409` if the task has changed since the move. It cancels any pending confirmation. Confirmation requests and notifications for a move are held until its undo window has closed (DEC14, DEC39). |
-| Prompt triggers | Phase 4 builds the backward-move prompt only. The time-overrun and blocked-oscillation prompts wait for O31. |
+| Prompt triggers | Phase 4 builds the backward-move prompt only. The question about an unusual time comes in Phase 5 (ADR-09). The blocked-oscillation prompt waits for O31. |
 
 Seeded reason codes (DEC41). Companies edit them.
 
@@ -116,7 +119,7 @@ Seeded reason codes (DEC41). Companies edit them.
 
 | Topic | Rule |
 | --- | --- |
-| Roles | Intern, mentor, department administrator, HR administrator, system administrator. A person may hold more than one role. |
+| Roles | Intern, mentor, department administrator, HR administrator, system administrator. A person may hold more than one role. Each role is a named set of permissions, and the code checks permissions, never role names. Both editions have these five; custom roles are Enterprise (O70). |
 | Who sees what | An intern sees only their own records. A mentor sees the interns named on their memberships. Department and HR administrators see the department. A system administrator sees no evidence (DEC68). The permissions matrix in Phase 3 carries the detail. |
 | Personal data | A display name and a work email, both required; a password hash or the identity provider's subject; roles and account state. No other personal field (DEC59). |
 | Sign-in | Email and password with Argon2id and database sessions (D4). Basic OIDC in Community: one provider, accounts linked by verified email, and a local administrator login always remains (DEC23). |
@@ -217,6 +220,8 @@ Use separate migration, application, retention and backup database roles. Trigge
 - A transition request carries the expected version and an idempotency key. Lock the task, check authorisation and version, evaluate the prompt rule, then commit the event, task pointer, version and any downstream intent in one transaction.
 - A stale version returns `409` with the current authorised task. The UI puts the card in its real column at once and explains the conflict. Do not replay the rejected move automatically.
 - A backward move without a valid reason returns `428`; nothing is committed. Release the transaction while the user chooses. Recheck authorisation, version and the rule on resubmission.
+- From Phase 5, a person with an open question about an unusual time gets `428` for any other change until they answer it (ADR-09 section 5). The check runs in the same transaction as the change.
+- No response, live update or notification for an intern carries a time limit or shows that one was set (ADR-09 section 7).
 - The `428` response carries the reason list for the caller's role and the current code-set version. The `409` response carries the current task as the caller is allowed to see it.
 - An idempotency key is scoped to one user and one task and kept for a stated period (24 hours by default). The same key with a different request body is rejected. The body is kept as a hash (DEC64).
 - The database clock sets every event time and duration. A client clock is never trusted.
@@ -237,6 +242,7 @@ Accepted rules (DEC38):
 3. Blocked time is excluded from cycle time. A block set by an intern is excluded only once a mentor has approved it (DEC69).
 4. Overlapping exclusion periods are merged, so no time is subtracted twice.
 5. Undone moves are not counted and are shown separately.
+6. A result about time is counted apart from backward moves and never adds to a support suggestion (ADR-09 section 6).
 
 Before implementing aggregation, write worked examples covering scope changes, third-party delays, overlapping exclusions, undo, pending and rejected confirmations, `partly_counts`, multi-skill tasks, final-column bounces, abandoned tasks, review-boundary crossings, reassignment during a task, non-working days, a daylight-saving change, and a cohort shorter than its checkpoint schedule. The decisions since version 3.2 add four: a rejected or unapproved block, a remap after a workflow change, a tag change during a task, and a task whose text was edited after work began.
 
@@ -265,7 +271,8 @@ Use `api -> application services -> repository interfaces`, with SQLc/pgx adapte
 | `app/` (exported) | The application entry point. This repository's `main` and the private Enterprise `main` both call it. |
 | `extension/` (exported) | Bridge interfaces with safe Community stubs, and the points where an Enterprise build registers routes, migrations, job handlers, settings, entitlements and UI assets. No Enterprise implementation lives in this repository. |
 | `internal/config` | Validated environment settings and `_FILE` secrets. One prefix; no legacy aliases. |
-| `internal/api`, `internal/auth` | HTTP, sessions, authorisation, CSRF, request limits, basic OIDC. |
+| `internal/authz` | Who may do what: the code form of `docs/permissions.md`, with no HTTP or database code. |
+| `internal/api`, `internal/auth` | HTTP, sessions, CSRF, request limits, basic OIDC. |
 | `internal/workflow`, `internal/reason`, `internal/hr` | Domain rules and evidence calculations. |
 | `internal/db` | Generated SQLc access; never edited by hand. |
 | `internal/jobs`, `internal/notify` | PostgreSQL-backed queue, scheduler, delivery, retries, outbox processing. |
@@ -408,7 +415,7 @@ Work:
 - Argon2id passwords, server-side sessions, rotation and revocation, secure cookies, CSRF, rate limits (in memory), logout, and a documented recovery procedure.
 - Tables for identity-provider links, role assignments, sessions, invitation links and reset links, each following section 6.6. Tokens are stored as hashes (DEC65). The IP address is kept on sessions and sign-in audit entries only; there is no "last active" indicator; a failed sign-in for an unknown name stores nothing that was typed (DEC71).
 - Roles: intern, mentor, department administrator, HR administrator, system administrator, with assignment rules. A person may hold more than one role.
-- A permissions matrix in `docs/` (role by action by resource, including who may create, assign and move tasks; DEC50, DEC68). The authorisation tests are derived from it.
+- A permissions matrix in `docs/` (role by action by resource, including who may create, assign and move tasks; DEC50, DEC68). The authorisation tests are derived from it. The code checks permissions, not role names, so custom roles can be added later without changing the checks (O70).
 - Account lifecycle that works with no mail server: invitation by a one-time link the administrator copies; password reset by an administrator-issued link, and by email only when mail is configured; deactivation that revokes sessions at once; role changes; an intern leaving early.
 - Enforce authorisation at service and query boundaries, including exports and realtime subscriptions.
 - Basic OIDC: one provider configured by issuer URL, client ID and secret; accounts linked by verified email; a local administrator login always remains. The server keeps the provider's subject and no tokens (DEC59).
@@ -431,6 +438,7 @@ Work:
 - Build in three slices, each one demonstrable: (a) board, tasks, tags, moves with versioning and the reason prompt; (b) confirmation, block approval, undo and the intern's own view; (c) code-set and workflow administration, the progress view and CSV import.
 - Column, task and tag management; completion semantics; task versioning; transactional moves. One board per cohort (DEC48). Task assignment and reassignment (DEC50); plain-text task comments and links, with no file upload (DEC56); board filtering by intern, tag and text. Tag changes and text edits are recorded as history.
 - Column management publishes a new workflow version: the administrator maps the old columns, and the board and its open cards move in one transaction (DEC78, DEC79).
+- Timed columns, the due date and the estimate, and copying a task to other interns with them (ADR-09). They need one migration.
 - Blocking a card with a required note and clearing the block, recorded as an interval and not as a move (DEC49, DEC69). An action to mark a scope change on a task (DEC38). An action to close a task as abandoned, with a note (DEC81). The permissions matrix says who may use each.
 - The backward-move prompt: `428` until the mover picks a reason from their own list.
 - Confirmation: pending state for reasons that need it, a mentor queue, confirm and reject, with rejection requiring a mentor-list reason. Any mentor of the intern can confirm, and a department administrator can after 5 working days (DEC53). The same queue carries blocks set by interns (DEC69).
@@ -445,7 +453,7 @@ Work:
 - CSV import for tasks, keeping the external reference so that a repeated import updates instead of duplicating (DEC9). An import updates text fields only; it never moves a card and never back-dates an event.
 - The board works at phone width. State the supported browsers.
 
-Gate: tests cover the wrong-list rejection, every confirmation path, the undo window boundary and code-set versioning; two competing writes against one version give one success and one conflict; A to B to A also invalidates stale requests; retries do not duplicate events; a browser end-to-end path passes; an undo after a concurrent change is refused; an intern can see a rejection and the reason that replaced it; an intern's block is excluded only after approval; a board moved to a new workflow version keeps every card and its history; a repeated CSV import creates no duplicates and moves no card; a move out of a terminal column asks for a reason, and blocking a card does not. This is an internal demonstration, not a release.
+Gate: tests cover the wrong-list rejection, every confirmation path, the undo window boundary and code-set versioning; two competing writes against one version give one success and one conflict; A to B to A also invalidates stale requests; retries do not duplicate events; a browser end-to-end path passes; an undo after a concurrent change is refused; an intern can see a rejection and the reason that replaced it; an intern's block is excluded only after approval; a board moved to a new workflow version keeps every card and its history; a repeated CSV import creates no duplicates and moves no card; a move out of a terminal column asks for a reason, and blocking a card does not; a change of due date is recorded; a timed column that is terminal or apart from the others is refused. This is an internal demonstration, not a release.
 
 Depends on: Phase 3. The final dialog wording depends on O2.
 
@@ -457,16 +465,17 @@ Work:
 
 - In-process worker pool on the PostgreSQL job and outbox tables: claim with a lease, retry with backoff, failed-job inspection and replay.
 - Scheduler with advisory-lock leadership.
-- Before building the sweep, record what an SLA nudge measures (a dwell limit per column, a time allowance per task, or both) and who receives it, from BR-WF-04.
+- Task timing (ADR-09): time limits with their history, the check when work finishes, the reason that follows, the hold until it is given, the new seeded reasons, and the progress view's lists of work in progress and not started. Copying a task and the CSV import carry the limits.
+- An SLA nudge is sent when a card passes its column's dwell limit or its task's maximum. It goes to the intern's mentors, never to the intern (ADR-09 section 8).
 - SLA sweeps every 15 minutes by default; neutral Slack and email notifications, sent only when an administrator has configured them, within the content limits of DEC70. Choose the Slack delivery method here.
 - An in-app inbox as the default channel for pending confirmations and block approvals, their reminders after 2 working days (DEC53), rejections, SLA nudges and checkpoint dates. Reminders respect the working calendar.
-- The time-overrun and blocked-oscillation prompts, if O31 is decided in favour.
+- The blocked-oscillation prompt, if O31 is decided in favour.
 - Development Compose with the server and PostgreSQL only, with health checks and volumes.
 - Job health and metrics; queue and outbox dashboard panels and alert rules.
 
-Gate: tests cover repeated sweeps, two processes running at once, a crash between commit and delivery, restarts, send failures, and a send that succeeds but is not acknowledged. No committed intent is silently dropped; duplicate-delivery limits are documented; nothing depends on a key-value store. Every notification can be read in the application with outbound traffic blocked. External messages carry no evidence content.
+Gate: tests cover repeated sweeps, two processes running at once, a crash between commit and delivery, restarts, send failures, and a send that succeeds but is not acknowledged. No committed intent is silently dropped; duplicate-delivery limits are documented; nothing depends on a key-value store. Every notification can be read in the application with outbound traffic blocked. External messages carry no evidence content. The tests of ADR-09 section 10 pass, including that no response to an intern contains a time limit.
 
-Depends on: Phase 4. O31 for the two extra prompts.
+Depends on: Phase 4. O31 for the blocked-oscillation prompt.
 
 ### Phase 6 - HR translation and review experience - size XL
 
@@ -495,6 +504,7 @@ Work:
 
 - Finalise retention anchors, including early departures and multiple memberships. The review record's default period is 12 months (O59).
 - Configurable retention with its two periods, aggregate privacy rules, restricted erasure, non-identifying audit records, retries and checkpoints.
+- No export carries the time limits on a task. The export of one person includes their own time, results and reasons, and states that the limits are left out (ADR-09 section 7).
 - Export of everything held about one person, and erasure of one person on request before expiry, through the same restricted process (DEC7), started by an HR administrator in the application or by a system administrator from the command line (DEC67).
 - Legal hold: suspend erasure for named people or cohorts, with an audit entry when placed and when lifted. Enforce it in the database, at the same delete triggers that write the erasure log.
 - Apply retention across tasks, events, reasons, notebooks, reviews, memberships, accounts, jobs, outbox and logs according to the data inventory, and expire the audit log after 12 months (DEC57).
@@ -550,11 +560,12 @@ Work:
 - Slot counting: reusable slots measured by peak use in fixed bands. A slot is used by each person with at least one active intern membership and is freed when the membership ends. One shared pool per licence, with an optional cap per department. Over the limit: a warning when a cohort is scheduled, then a block on adding interns only, never on existing data (DEC19, DEC43, DEC76, DEC77; bands in O6).
 - Several departments, cross-department dashboards and comparison across cohorts (DEC54), with its own aggregate table and small-group rules (D10, DEC63).
 - SAML, SCIM with cohort mapping, role and group mapping, several identity providers, SSO-only enforcement, policy-based access.
+- Custom roles: a customer names its own sets of the permissions in `docs/permissions.md` and assigns them (O70). The rules that no role can change (its section 5) still hold. Decide here what a custom role gives after a downgrade to Community, so that no one loses access silently.
 - Formal review packs: branded PDF and mentor sign-off, built on the Community snapshots and amendments (DEC54). Choose a PDF method that shapes Arabic and right-to-left text correctly, and test it with mixed content before committing to a library.
 - Audit retention beyond the Community 12 months, configurable (DEC57); audit streaming; branding.
 - Final paid feature list and pricing (O6); EULA with the customer-responsibility clause (O26); the selling structure in place before any sale (O28).
 
-Gate: this repository's build contains no Enterprise code; both editions pass their tests; entitlements and department scoping are enforced; slot counting is tested with fixed dates, including one person in two cohorts; licence expiry and identity-provider outages preserve tested recovery and export paths; the Community binary starts on an Enterprise database with every record readable and exportable, and its retention covers the Enterprise tables; commercial terms are complete.
+Gate: this repository's build contains no Enterprise code; both editions pass their tests; entitlements and department scoping are enforced; no custom role can break a rule in section 5 of `docs/permissions.md`; slot counting is tested with fixed dates, including one person in two cohorts and an intern who holds a custom role; licence expiry and identity-provider outages preserve tested recovery and export paths; the Community binary starts on an Enterprise database with every record readable and exportable, and its retention covers the Enterprise tables; commercial terms are complete.
 
 Depends on: Phase 8.
 
@@ -602,7 +613,7 @@ Depends on: Phase 8; Enterprise items on Phase 9.
 | --- | --- |
 | BR-WF-01 custom states; BR-WF-02 skill tags | 2, 4 |
 | BR-WF-03 ledger, amended for retention | 2, 4, 7 |
-| BR-WF-04 SLA nudges | 5 |
+| BR-WF-04 SLA nudges (amended by ADR-09: to the mentors) | 5 |
 | BR-INT-01/02/03 triggers, dialog, taxonomy (amended: mover gives the reason, two lists, configurable codes, confirmation, undo) | 4; remaining triggers in 5; interpretation in 6 |
 | BR-HR-01 cohort lifecycle | 2, 6 |
 | BR-HR-02 rubrics and self-appraisal; BR-HR-03 evidence | 6 |
@@ -631,7 +642,7 @@ Depends on: Phase 8; Enterprise items on Phase 9.
 
 ## 10. Open items
 
-Answered by the owner: O63 on 5 December 2026, the rest on 20 December 2026. Each took the recommended answer, except that O62 adds PostgreSQL 19.
+Answered by the owner: O63 on 5 December 2026, O70 on 27 December 2026, O67 to O69 on 29 December 2026, the rest on 20 December 2026. Each took the recommended answer, except that O62 adds PostgreSQL 19.
 
 | ID | Question | Answer |
 | --- | --- | --- |
@@ -643,6 +654,10 @@ Answered by the owner: O63 on 5 December 2026, the rest on 20 December 2026. Eac
 | O64 | Limits added by the schema audit: a cohort of at most five years, a membership that cannot end after its cohort, an undo window of at most one hour, ranges for the other numeric settings | Accepted. They close ways around finite retention and the undo rule. |
 | O65 | Restore replays the whole erasure log, not only entries newer than the dump | Accepted. It corrects DEC60. |
 | O66 | A fourth, read-only database role for backups | Accepted. No existing role can take a backup safely. |
+| O67 | Ask for the reason for an unusual time after the move, or hold the move? | After the move. The person can change nothing else until they choose one (ADR-09 section 5). |
+| O68 | The seeded time reasons and their flags | Accepted (ADR-09 section 6). |
+| O69 | Should finishing late also ask for a reason? | Yes, against a due date on each task (ADR-09). |
+| O70 | May customers create their own roles? | Yes, in Enterprise (Phase 9). Both editions ship the five fixed roles, and Phase 3 checks permissions, not role names. Interns are counted by membership, so roles never affect the licence count. |
 
 Other open items.
 
@@ -651,7 +666,7 @@ Other open items.
 | O30 | Phase 0: the comparison of the documents with decisions workbook v9; the repository work is merged | Now |
 | O18 | Threat model and operator hardening guide | Phase 2 (threat model); Phase 8 (guide) |
 | O2 | Adoption test: 10 interviews and a paper prototype with 5 mentor and intern pairs | Before the Phase 4 UI is final |
-| O31 | The other two prompt triggers (a task overrunning three times its time allowance; a third blocked entry in seven days): keep, change or drop. Recommendation: same rule as backward moves, built in Phase 5. | Phase 5 |
+| O31 | The blocked-oscillation prompt (a third blocked entry in seven days): keep, change or drop. Recommendation: same rule as backward moves, built in Phase 5. The time-overrun half is answered by ADR-09. | Phase 5 |
 | O29 | Data Handling and Integrity document | Draft done; final in Phase 7 |
 | O6 | Paid feature list and pricing | Phase 9 |
 | O26 | Licence file details and EULA | Phase 9 |
@@ -660,7 +675,7 @@ Other open items.
 
 ## 11. Next implementation step
 
-1. Phase 3: write the permissions matrix from DEC68, then build sign-in, roles and first-run setup.
+1. Phase 3: build accounts, sign-in, role assignment and first-run setup on the agreed permissions matrix (`docs/permissions.md`).
 2. Phase 0: finish the comparison of the documents with decisions workbook v9.
 
 Start the validation track at the same time as Phase 3.

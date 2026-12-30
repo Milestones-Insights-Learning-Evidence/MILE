@@ -1,9 +1,9 @@
 # ADR-04: Reason vocabularies, versions, confirmation and undo
 
-- Status: Accepted, 5 December 2026. Section 9 lists what still needs confirming.
+- Status: Accepted, 5 December 2026. Section 9 lists what still needs confirming. Extended 29 December 2026 by ADR-09: from Phase 5 a code also says what it is for, and the seeded set gains reasons for an unusual time.
 - Decisions: DEC10 to DEC14, DEC28, DEC38, DEC39, DEC41, DEC51 to DEC53, DEC69 (decisions workbook v9)
 - Plan: sections 3.2, 3.3, 5.2 and 4.3 (O64); Phases 2, 4 and 6
-- Related: ADR-03 (the prompt that asks for a reason), ADR-07 (moves, blocks and undo in the schema)
+- Related: ADR-03 (the prompt that asks for a reason), ADR-07 (moves, blocks and undo in the schema), ADR-09 (reasons for an unusual time)
 
 ## Context
 

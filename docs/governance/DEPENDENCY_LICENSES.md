@@ -56,26 +56,27 @@ Any pull request introducing a distributed dependency under any of the following
 
 ---
 
-## 4. Current Distributed Go Module Inventory (`go.mod` — Phases 0 to 2)
+## 4. Current Distributed Go Module Inventory (`go.mod` — Phases 0 to 3)
 
-Every direct and indirect module present in `go.mod` as of Phase 2 has been audited and verified against upstream repository `LICENSE` files:
+Every direct and indirect module present in `go.mod` as of Phase 3 has been audited and verified against upstream repository `LICENSE` files:
 
 | Module Path | Version | Dependency Type | SPDX License | Upstream Repository / Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `github.com/prometheus/client_golang` | `v1.25.0` | Direct | `Apache-2.0` | Prometheus Go client library (`internal/observability`, `internal/api`, `internal/database`). |
 | `github.com/jackc/pgx/v5` | `v5.13.0` | Direct | `MIT` | PostgreSQL driver and connection pool (`internal/database`, Phase 2). |
+| `golang.org/x/crypto` | `v0.62.0` | Direct | `BSD-3-Clause` | Argon2id password hashes (`internal/auth`, Phase 3). |
+| `golang.org/x/text` | `v0.45.0` | Direct | `BSD-3-Clause` | Unicode normalisation of passwords (`internal/auth`), and used by pgx. |
 | `github.com/jackc/pgpassfile` | `v1.0.0` | Indirect | `MIT` | Reads `.pgpass` files for pgx. |
 | `github.com/jackc/pgservicefile` | `v0.0.0-20240606120523-5a60cdf6a761` | Indirect | `MIT` | Reads PostgreSQL service files for pgx. |
 | `github.com/jackc/puddle/v2` | `v2.2.3` | Indirect | `MIT` | Generic resource pool under `pgxpool`. |
-| `golang.org/x/sync` | `v0.23.0` | Indirect | `BSD-3-Clause` | Go supplementary concurrency packages, used by `puddle`. |
-| `golang.org/x/text` | `v0.42.0` | Indirect | `BSD-3-Clause` | Go supplementary text packages, used by pgx for Unicode normalisation. |
+| `golang.org/x/sync` | `v0.25.0` | Indirect | `BSD-3-Clause` | Go supplementary concurrency packages, used by `puddle`. |
 | `github.com/beorn7/perks` | `v1.0.1` | Indirect | `MIT` | Effective computation of quantile histograms for Prometheus. |
 | `github.com/cespare/xxhash/v2` | `v2.3.0` | Indirect | `MIT` | Fast 64-bit `xxHash` implementation used by Prometheus metrics registry. |
 | `github.com/munnerz/goautoneg` | `v0.0.0-20191010083416-a7dc8b61c822` | Indirect | `BSD-3-Clause` | HTTP `Accept` header content negotiation for Prometheus scrape handlers. |
 | `github.com/prometheus/client_model` | `v0.6.3` | Indirect | `Apache-2.0` | Data model artifacts for Prometheus metrics. |
 | `github.com/prometheus/common` | `v0.72.0` | Indirect | `Apache-2.0` | Shared Prometheus Go utilities and exposition format support. |
 | `github.com/prometheus/procfs` | `v0.22.0` | Indirect | `Apache-2.0` | `/proc` filesystem collector for process CPU/memory/FD telemetry. |
-| `golang.org/x/sys` | `v0.48.0` | Indirect | `BSD-3-Clause` | Go supplementary low-level OS syscall packages. |
+| `golang.org/x/sys` | `v0.51.0` | Indirect | `BSD-3-Clause` | Go supplementary low-level OS syscall packages. |
 | `google.golang.org/protobuf` | `v1.36.12` | Indirect | `BSD-3-Clause` | Go support for Protocol Buffers used by `prometheus/client_model`. |
 
 ### Core Infrastructure Stack Licenses (`NFR-03`)

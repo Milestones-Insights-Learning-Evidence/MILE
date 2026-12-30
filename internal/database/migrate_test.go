@@ -69,8 +69,8 @@ func TestEmbeddedMigrationsMatchTheFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 7 || len(ups) != len(list) {
-		t.Fatalf("embedded %d migrations and found %d up files; want 7 of each", len(list), len(ups))
+	if len(list) != 8 || len(ups) != len(list) {
+		t.Fatalf("embedded %d migrations and found %d up files; want 8 of each", len(list), len(ups))
 	}
 	for i, m := range list {
 		file := filepath.Base(ups[i])

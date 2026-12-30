@@ -1,8 +1,8 @@
-# Phase 2 schema
+# Database schema
 
-Seven migrations create 40 tables and 5 views on PostgreSQL: 39 for the product and `schema_migrations`, the migration history. They live in `internal/database/migrations/`, are embedded in the `mile` binary and are applied by `mile migrate`. They implement implementation plan v4.0 Phase 2, ADR-07 and ADR-08, and the data inventory of the Data Handling and Integrity document. The `data_inventory` table holds the same inventory, and the tests fail if a table or a column pointing at a person is missing from it.
+Eight migrations create 44 tables and 6 views on PostgreSQL: 43 tables for the product and `schema_migrations`, the migration history. The first seven are Phase 2; `0008` begins Phase 3. They live in `internal/database/migrations/`, are embedded in the `mile` binary and are applied by `mile migrate`. They implement implementation plan v4.0 Phase 2, ADR-07 and ADR-08, and the data inventory of the Data Handling and Integrity document. The `data_inventory` table holds the same inventory, and the tests fail if a table or a column pointing at a person is missing from it.
 
-Status, 26 December 2026: applied, rolled back and reapplied on PostgreSQL 16.16, 17.12, 18.7 and 19.0. On each version the schema tests (`internal/database/schema_test.go`) pass under the real application, retention, backup and owner roles. They include two concurrency cases and a dump-and-restore round trip. CI runs them on all four versions on every pull request (O62).
+Status, 30 December 2026: applied, rolled back and reapplied on PostgreSQL 16.16, 17.12, 18.7 and 19.0. On each version the schema tests (`schema_test.go` and `identity_schema_test.go` in `internal/database`) pass under the real application, retention, backup and owner roles. They include four concurrency cases and a dump-and-restore round trip. CI runs them on all four versions on every pull request (O62).
 
 ## Layout
 
@@ -16,6 +16,7 @@ Status, 26 December 2026: applied, rolled back and reapplied on PostgreSQL 16.16
 | `0005_tasks_and_ledger` | Skill tags, tasks, tag history, text-edit records, assignments, transitions, reasons, confirmations, undo links, blocks and approvals, scope changes, closures |
 | `0006_operations` | Settings with limits and a change log written by the database, the audited events, audit log, erasure log, jobs, outbox, idempotency keys, data inventory |
 | `0007_guards_and_grants` | Append-only, erasure-log, migration-history and no-truncate triggers; grants for the runtime, retention and backup roles |
+| `0008_identity` | Role history and the view of current roles, identity-provider links, sessions, invitation and reset links |
 
 Each `.up.sql` has a `.down.sql` for development rollback; only the `.up.sql` files are embedded, so a release never runs a rollback.
 
@@ -102,6 +103,11 @@ The database cannot know the version a client expected, so step 2's `WHERE versi
 | Numeric settings stay inside limits; retention is 1 to 120 months; settings are never removed | Trigger and `setting_limits` | DEC22, DEC62, O64 |
 | An audit entry uses a defined action; an IP address only on sign-in entries | Foreign key to `audit_actions`, check | DEC71 |
 | Job payloads hold identifiers and codes, not names, emails or sentences | Check on the payload's shape | DEC64 |
+| No one changes their own roles; a role is not given twice; a department role names its department | Trigger and check | `docs/permissions.md` rule 9 |
+| Someone who can sign in always holds the HR administrator role, and someone with a password the system administrator role, also when two administrators remove each other at once | Triggers with a lock on the installation row | Rule 9, DEC23 |
+| Sessions and links are stored with 32-byte hashes; the database sets when they start and end; the application cannot extend them | Check, triggers and grants | DEC65 |
+| Deactivating an account deletes its sessions and its unused link, and a sign-in at the same moment is refused | Triggers with a lock on the account | Plan Phase 3 |
+| One unused link per person; an invitation only for someone who has not joined | Trigger and unique key | Plan Phase 3 |
 | The migration history cannot change, by its owner either | Trigger | Plan Phase 2 |
 
 ## What stays with the application
@@ -109,7 +115,7 @@ The database cannot know the version a client expected, so step 2's `WHERE versi
 - The expected version of a request (`WHERE version = $expected`), the `409` and `428` responses and idempotency.
 - Roles: who is a mentor of whom at the time of an action, the department administrator's fallback after 5 working days, and everything in the permissions matrix (Phase 3). The database only knows who a task's own intern is.
 - Local dates and working days. The database stores UTC and does no time-zone arithmetic; the server uses its embedded time-zone data.
-- Refusing to write events for a membership that has ended.
+- Refusing to write events for a membership that has ended, except to settle a reason or block that was already waiting (`docs/permissions.md`, section 3).
 - Refusing to start as a privileged database role: `serve` asks the database who it is connected as, and refuses a superuser, an owner of the database or of any table, and a member of `mile_retention` or `mile_backup` (`internal/database`).
 - An edit or scope marker with no change behind it. The database guarantees the other direction: no change without its event.
 
@@ -132,8 +138,8 @@ The database cannot know the version a client expected, so step 2's `WHERE versi
 
 The tests fail if step 2 or step 4 is forgotten.
 
-## Not in Phase 2
+## Not built yet
 
-Added with their features (plan D6), already listed in the Data inventory tab: identity-provider links, role assignments, sessions, invitation and reset links (Phase 3); comments and in-app notifications (Phase 4); rubrics, assessments, frozen reviews, notebooks (Phase 6); retention requests, legal holds and backup records (Phase 7); Enterprise tables (Phase 9).
+Added with their features (plan D6), already listed in the Data inventory tab: comments and in-app notifications, timed columns and the due date (Phase 4, ADR-09); time limits, task timings and the reasons for an unusual time (Phase 5, ADR-09); rubrics, assessments, frozen reviews, notebooks (Phase 6); retention requests, legal holds and backup records (Phase 7); Enterprise tables (Phase 9).
 
 Names: roles, the database and the `mile.erasure_*` settings use the `mile` prefix.
