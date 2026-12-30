@@ -53,6 +53,7 @@ APPROVED_MODULES := \
 	github.com/prometheus/client_model \
 	github.com/prometheus/common \
 	github.com/prometheus/procfs \
+	golang.org/x/crypto \
 	golang.org/x/sync \
 	golang.org/x/sys \
 	golang.org/x/text \

@@ -252,11 +252,11 @@ func TestADatabaseNewerThanTheBuildIsRefused(t *testing.T) {
 	ctx := testContext(t)
 	conn := connect(t, ctx, db.migrator)
 	checksum := bytes.Repeat([]byte{0xab}, 32)
-	if _, err := conn.Exec(ctx, `INSERT INTO schema_migrations (version, name, checksum) VALUES (8, 'from_the_future', $1)`, checksum); err != nil {
+	if _, err := conn.Exec(ctx, `INSERT INTO schema_migrations (version, name, checksum) VALUES (9, 'from_the_future', $1)`, checksum); err != nil {
 		t.Fatal(err)
 	}
 
-	const want = "0008_from_the_future, which this build of MILE does not know (it knows up to 0007)"
+	const want = "0009_from_the_future, which this build of MILE does not know (it knows up to 0008)"
 	if _, applied, err := Migrate(ctx, conn, discardLogger()); err == nil || applied != 0 || !strings.Contains(err.Error(), want) {
 		t.Errorf("Migrate: applied %d, err %v; want a refusal containing %q", applied, err, want)
 	}
@@ -266,8 +266,8 @@ func TestADatabaseNewerThanTheBuildIsRefused(t *testing.T) {
 
 	// The history cannot be edited to hide this, even by the owner.
 	for _, statement := range []string{
-		`UPDATE schema_migrations SET name = 'edited' WHERE version = 8`,
-		`DELETE FROM schema_migrations WHERE version = 8`,
+		`UPDATE schema_migrations SET name = 'edited' WHERE version = 9`,
+		`DELETE FROM schema_migrations WHERE version = 9`,
 	} {
 		_, err := conn.Exec(ctx, statement)
 		var pgErr *pgconn.PgError
@@ -282,7 +282,7 @@ func TestCheckSchemaRefusesAnUnmigratedDatabase(t *testing.T) {
 	db := newTestDB(t)
 	ctx := testContext(t)
 	err := CheckSchema(ctx, connect(t, ctx, db.app))
-	const want = "the database schema is at version 0 and this build needs 7: run `mile migrate` first"
+	const want = "the database schema is at version 0 and this build needs 8: run `mile migrate` first"
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("err = %v; want %q", err, want)
 	}

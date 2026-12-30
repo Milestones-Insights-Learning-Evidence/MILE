@@ -18,6 +18,8 @@ This repository is the whole Community edition, and every file in it is MIT-lice
 | `internal/config/` | MIT | Validated environment configuration (`MILE_*` only), timeout bounds, and `_FILE` secret loading. |
 | `internal/api/` | MIT | HTTP server, graceful drain lifecycle, security headers, request limits, and RFC 9457 Problem Details. |
 | `internal/observability/` | MIT | Structured JSON logging (`log/slog`) and instance-scoped Prometheus metrics (`mile_*`). |
+| `internal/auth/` | MIT | Password hashes (Argon2id) and one-time tokens. Sign-in itself comes later in Phase 3. |
+| `internal/authz/` | MIT | Who may do what: the code form of the permissions matrix in `docs/permissions.md`. |
 | `internal/database/` | MIT | PostgreSQL connection pool, the start-up checks of the role and schema version, the migration runner behind `mile migrate`, and transactions with retry. The SQL migrations are embedded in the binary from `internal/database/migrations/`. |
 | `db/` | MIT | `SCHEMA.md` (the schema description), `roles.sql` (the database roles, run once by an administrator) and `query/` (the SQL that `make generate` turns into `internal/db/` with sqlc). |
 | `ui/` | MIT | Static SvelteKit frontend (Phase 4). |

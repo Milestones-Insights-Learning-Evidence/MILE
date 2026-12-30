@@ -58,7 +58,7 @@ Everything MILE records is in one PostgreSQL database. It stores no uploaded fil
 | Sign-in | Sessions with a hashed token, IP address and browser type; invitation and reset links as hashes | Yes |
 | Structure | Organisation, department, cohorts with dates and checkpoint days, boards, columns, skill tags and reason codes, versioned where they affect meaning | Group names only |
 | Memberships | Which intern is in which cohort, their mentors, join and leave dates | Yes |
-| Tasks | Title, description, tags and their history, assignee history, a record of which text fields were edited, an optional external reference and time allowance, plain-text comments and links | Yes, including typed text |
+| Tasks | Title, description, tags and their history, assignee history, a record of which text fields were edited, an optional external reference, time estimate and due date, plain-text comments and links. From a later release: time limits a mentor sets, and how long a card spent in the columns marked as work, with the result | Yes, including typed text |
 | Movement history | Each card move with the database time, who made it and the time spent in the previous column; the reason chosen; confirmations; undo pairs; block periods with their note and approval; scope-change markers; closures of abandoned tasks | Yes |
 | Reviews | Rubrics, self-appraisals, mentor assessments, frozen reviews with amendments, the return-offer recommendation, 1-on-1 agendas | Yes |
 | Notebooks | Mentor notes per intern, encrypted, with a visibility level | Yes |
@@ -74,7 +74,7 @@ MILE has no field for anything beyond a name and a work email, and it records no
 
 - No date of birth, national ID, gender, nationality, home address, phone number, photo, university, grades or pay.
 - No files. Tasks and comments hold text and links only, and the server never opens a link.
-- No attendance, working hours, location, screen or keyboard activity, and no "online now" or "last active" indicator.
+- No attendance, working hours, location, screen or keyboard activity, and no "online now" or "last active" indicator. The time shown for a task is how long its card was in a column, not how long a person worked.
 - No free-text reasons for backward moves; they are chosen from a list your administrator controls. A block carries a short note instead, because its cause can be anything.
 - No automatic score, ranking or leaderboard, and no AI or machine-learning processing.
 - No analytics, advertising or tracking cookies. The only cookies keep a user signed in and protect forms.
@@ -166,7 +166,7 @@ The two periods let you keep the review record longer than the raw evidence behi
 
 **Expiry.** A retention job runs under its own database role, the only role allowed to delete evidence. It removes records in dependency order (section 13). The database writes each erased record's identifier to the erasure log in the same transaction, and refuses a delete that is not part of a declared erasure run.
 
-**Erasure and export on request.** One person's records can be erased before expiry, or exported in full. An HR administrator starts either one in the application; a system administrator can do the same from the command line. An export is a download that the server does not keep. It includes private notes about the person unless the requester leaves them out.
+**Erasure and export on request.** One person's records can be erased before expiry, or exported in full. An HR administrator starts either one in the application; a system administrator can do the same from the command line. An export is a download that the server does not keep. It includes private notes about the person unless the requester leaves them out. From a later release a mentor can set time limits on a task: an export leaves those limits out and says so, and includes the time the person took, the result and their reason.
 
 **Records written by someone else.** A record belongs to the person it is about. Erasing a mentor removes the mentor's link from the confirmations and assessments they wrote; the records stay with the intern.
 
@@ -280,6 +280,8 @@ A test (`TestDataInventoryDocument`) compares this table with the `data_inventor
 | `tasks` | The intern | `created_by` | Working evidence | 6 | deleted when no membership still needs it |
 | `membership_mentor_events` | The intern | `mentor_user_id`, `actor_user_id` | Working evidence | 7 |  |
 | `memberships` | The user | - | Review record | 7 | deleted last, after the review record expires |
+| `role_events` | The user | `actor_user_id` | Account | 8 | before the account; the current roles are the view `user_roles` |
+| `user_identities` | The user | - | Account | 8 | before the account; the provider's subject, no tokens |
 | `users` | The user | - | Account | 8 | erased when no membership or role keeps the account |
 | `audit_actions` | Nobody | - | Kept | - | the audited events |
 | `audit_events` | Nobody | `actor_user_id` | Operational | - | 12 months |
@@ -297,8 +299,10 @@ A test (`TestDataInventoryDocument`) compares this table with the `data_inventor
 | `reason_codes` | Nobody | - | Kept | - | immutable |
 | `schema_migrations` | Nobody | - | Kept | - | migration versions, file names and checksums |
 | `setting_limits` | Nobody | - | Kept | - | bounds for numeric settings |
+| `sessions` | The user | - | Operational | - | hashed token; deleted at sign-out, or within 24 hours of expiry |
 | `settings` | Nobody | `updated_by` | Kept | - | secrets encrypted |
 | `settings_changes` | Nobody | `actor_user_id` | Kept | - | written by trigger; never holds a secret |
+| `sign_in_links` | The user | `issued_by` | Operational | - | hashed token; invitations 7 days, reset links 24 hours; deleted when used |
 | `skill_tags` | Nobody | - | Kept | - |  |
 | `workflow_column_maps` | Nobody | - | Kept | - | immutable |
 | `workflow_columns` | Nobody | - | Kept | - | immutable |
@@ -306,4 +310,4 @@ A test (`TestDataInventoryDocument`) compares this table with the `data_inventor
 | `workflow_versions` | Nobody | `created_by` | Kept | - | immutable |
 <!-- inventory:end -->
 
-Tables for features in later releases follow the same rules and will appear here when they exist: identity-provider links, role assignments, sessions, invitation and reset links; comments and in-app notifications; rubrics, assessments, self-appraisals, frozen reviews, the recommendation, 1-on-1 agendas, notebooks and notes; retention requests, legal holds and backup records.
+Tables for features in later releases follow the same rules and will appear here when they exist: comments and in-app notifications; rubrics, assessments, self-appraisals, frozen reviews, the recommendation, 1-on-1 agendas, notebooks and notes; retention requests, legal holds and backup records.

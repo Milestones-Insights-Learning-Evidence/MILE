@@ -193,3 +193,17 @@ PR #6 merged as `1db749a`; CI passed on the pull request and on `main`.
 | Who runs a restore | `mile_migrator` runs `restore` as well as `migrate`. ADR-02 section 4.2 said `migrate` only. How the replay passes the triggers stays open (TM-8, Phase 7). |
 | Threat model labels | Phase 2 defences are marked tested, or "Built" where no test aims at the threat (T48). |
 | Failed migrations | New test `TestAFailedMigrationLeavesNothingBehind` (T35): a migration that fails in its SQL, or while its history row is saved, leaves nothing behind, and the next run continues from there. `Migrate` behaves as before. |
+
+---
+
+## Phase 3 begins: permissions - 2026-12-28
+
+| Change | Detail |
+| --- | --- |
+| Permissions matrix | Agreed: [`docs/permissions.md`](permissions.md). 44 permissions by five roles, the scope of each, ten rules no role can change, and decisions PM-1 to PM-8. |
+| `internal/authz` | Decides access from the matrix. A test compares the document and the code in both directions, and another tries every permission as every role. Nothing calls it yet; the first services of Phase 3 will. |
+| Custom roles (O70) | Planned for Enterprise in Phase 9. Phase 3 checks permissions, not role names, so custom roles need no change to the checks. |
+| Task timing | [ADR-09](adr/ADR-09-task-timing.md), accepted 29 December 2026: timed columns, a due date, hidden time limits, and a reason asked after an unusual time. It settles the time half of O31 and answers O67 to O69. Built in Phases 4 and 5; nothing in the schema changes yet. The matrix gains four permissions for it. |
+| Migration `0008_identity` | Four tables: role history (`role_events`, with the view `user_roles`), identity-provider links, sessions, and invitation and reset links. The database keeps the last administrator who can sign in, ends access when an account is deactivated, and sets every expiry. New setting `session.lifetime_hours`: 12 by default, 1 to 168. |
+| `internal/auth` | Argon2id password hashes (64 MiB, 3 passes, 4 threads: the second option of RFC 9106), at most four at a time, and random one-time tokens stored as SHA-256. A new password needs 12 characters. Nothing calls it yet. |
+| Dependencies | New: `golang.org/x/crypto` v0.62.0 (BSD-3-Clause), for Argon2id. `golang.org/x/text` is now used directly, and it, `x/sync` and `x/sys` moved up with it. |
