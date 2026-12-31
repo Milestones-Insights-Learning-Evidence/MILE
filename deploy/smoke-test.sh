@@ -12,8 +12,11 @@
 #   5. `serve` as mile_app: /healthz, /readyz (scope "database"), the protected /metrics with
 #      its database pool series, and the HEALTHCHECK. While PostgreSQL is paused /readyz turns
 #      503, and after it resumes 200 again.
-#   6. SIGTERM gives a clean, drained shutdown.
-#   7. No role password and no metrics token appears in any container's log.
+#   6. The first account: refused with a wrong secret and from another site, done once with the
+#      right one, and refused after that.
+#   7. SIGTERM gives a clean, drained shutdown.
+#   8. No role password, metrics token, setup secret or administrator password appears in any
+#      container's log.
 #
 # Usage: deploy/smoke-test.sh IMAGE [EXPECTED_VERSION]
 #   docker build -f deploy/Dockerfile --build-arg VERSION=smoke -t mile:smoke .
@@ -38,6 +41,8 @@ secrets="$(mktemp -d)"
 
 rand_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 token="$(rand_hex 32)"
+setup_secret="$(rand_hex 32)"
+person_password="$(rand_hex 16)"
 admin_password="$(rand_hex 16)"
 migrator_password="$(rand_hex 16)"
 app_password="$(rand_hex 16)"
@@ -51,7 +56,7 @@ cleanup() {
   docker unpause "$db" >/dev/null 2>&1 || true
   docker rm -f -v "${containers[@]}" >/dev/null 2>&1 || true # -v: the database's anonymous volume
   docker network rm "$net" >/dev/null 2>&1 || true
-  rm -f "$secrets"/{metrics_token,app_url,migrator_url,unverified_url,wrong_name_url} "$secrets"/{ca,server}.{key,crt} "$secrets/server.csr" "$secrets/server.ext"
+  rm -f "$secrets"/{metrics_token,setup_secret,app_url,migrator_url,unverified_url,wrong_name_url} "$secrets"/{ca,server}.{key,crt} "$secrets/server.csr" "$secrets/server.ext"
   rmdir "$secrets" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -168,6 +173,7 @@ migrator_url_file="$(secret_file migrator_url "postgres://mile_migrator:$migrato
 unverified_url_file="$(secret_file unverified_url "postgres://mile_app:$app_password@$db:5432/mile?sslmode=require")"
 wrong_name_url_file="$(secret_file wrong_name_url "postgres://mile_app:$app_password@$name-other:5432/mile?$verified")"
 token_file="$(secret_file metrics_token "$token")"
+setup_secret_file="$(secret_file setup_secret "$setup_secret")"
 ca_file="$(secret_file ca.crt "$(cat "$secrets/ca.crt")")"
 production=(-e MILE_ENV=production -e MILE_APP_DOMAIN=mile.example.org -v "$ca_file:/run/secrets/ca.crt:ro")
 
@@ -230,7 +236,8 @@ expect_refusal "$name-migrator-role" 'connects as \"mile_migrator\"'
 echo "refused, naming the role"
 
 echo "== serve as the application role"
-serve "$name" "$app_url_file" -p 127.0.0.1::8000 --health-interval=2s --health-start-period=2s
+serve "$name" "$app_url_file" -p 127.0.0.1::8000 --health-interval=2s --health-start-period=2s \
+  -e MILE_SETUP_SECRET_FILE=/run/secrets/setup_secret -v "$setup_secret_file:/run/secrets/setup_secret:ro"
 port="$(docker port "$name" 8000/tcp | head -n 1 | sed 's/.*://')"
 [ -n "$port" ] || fail "no published port"
 wait_status /readyz 200 30
@@ -258,6 +265,28 @@ tls="$(docker exec "$db" psql -X -tA -U postgres -d postgres -c \
 [[ "$tls" =~ ^([1-9][0-9]*)\ of\ ([0-9]+)$ && "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ]] ||
   fail "connections of mile_app using TLS: $tls"
 echo "$tls connections of mile_app use TLS"
+
+echo "== the first account is created once, and only with the secret"
+setup_state() { curl -s --max-time 5 "http://127.0.0.1:$port/api/v1/setup"; }
+setup() { # setup SECRET [CURL_ARGS...]: submits the setup form and prints the HTTP status code
+  local secret="$1"
+  shift
+  # On standard input, so that no secret is in the arguments of a process.
+  printf '{"setup_secret":"%s","name":"Smoke Test","email":"smoke@mile.example.org","password":"%s"}' \
+    "$secret" "$person_password" | status /api/v1/setup -H "Content-Type: application/json" "$@" --data-binary @-
+}
+[ "$(setup_state)" = '{"needed":true,"secret_configured":true}' ] || fail "before setup: $(setup_state)"
+code="$(setup "$(rand_hex 32)")"
+[ "$code" = 403 ] || fail "setup with a wrong secret answered $code, expected 403"
+code="$(setup "$setup_secret" -H "Origin: https://other.example.org")"
+[ "$code" = 403 ] || fail "setup from another site answered $code, expected 403"
+[ "$(setup_state)" = '{"needed":true,"secret_configured":true}' ] || fail "a refused setup changed the state: $(setup_state)"
+code="$(setup "$setup_secret")"
+[ "$code" = 204 ] || fail "setup answered $code, expected 204"
+[ "$(setup_state)" = '{"needed":false}' ] || fail "after setup: $(setup_state)"
+code="$(setup "$setup_secret")"
+[ "$code" = 409 ] || fail "a second setup answered $code, expected 409"
+echo "wrong secret 403, another site 403, the right one 204, a second time 409"
 
 echo "== container health check"
 for _ in $(seq 20); do
@@ -292,11 +321,11 @@ all_logs=""
 for c in "${containers[@]}"; do
   all_logs+="$(docker logs "$c" 2>&1 || true)"$'\n'
 done
-for secret in "$token" "$admin_password" "$migrator_password" "$app_password" "$retention_password" "$backup_password"; do
+for secret in "$token" "$setup_secret" "$person_password" "$admin_password" "$migrator_password" "$app_password" "$retention_password" "$backup_password"; do
   case "$all_logs" in
     *"$secret"*) fail "a secret appears in a container log (check the logs of ${containers[*]})" ;;
   esac
 done
-echo "absent: the metrics token and all five database passwords"
+echo "absent: the metrics token, the setup secret, the administrator's password and all five database passwords"
 
 echo "OK: container smoke test passed for $image"

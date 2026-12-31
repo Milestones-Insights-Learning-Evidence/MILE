@@ -257,3 +257,22 @@ func TestMigrateRequiresTheMigratorURL(t *testing.T) {
 		t.Fatal("migrate configuration leaked its URL into logs")
 	}
 }
+
+func TestSetupSecret(t *testing.T) {
+	secret := strings.Repeat("s", 32)
+	c, err := load(lookupMap(withDatabase(map[string]string{"MILE_SETUP_SECRET": secret})))
+	if err != nil || c.SetupSecret != secret {
+		t.Fatalf("a good secret was refused: %v", err)
+	}
+	for _, bad := range []string{strings.Repeat("s", 31), strings.Repeat("s", 32) + " x"} {
+		_, err := load(lookupMap(withDatabase(map[string]string{"MILE_SETUP_SECRET": bad})))
+		if err == nil || !strings.Contains(err.Error(), "MILE_SETUP_SECRET must be") || strings.Contains(err.Error(), bad) {
+			t.Errorf("a secret of %d characters: err %v", len(bad), err)
+		}
+	}
+	var logs bytes.Buffer
+	slog.New(slog.NewTextHandler(&logs, nil)).Info("config", "config", c)
+	if strings.Contains(logs.String(), secret) {
+		t.Error("the setup secret is in the log")
+	}
+}

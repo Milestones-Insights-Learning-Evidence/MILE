@@ -25,6 +25,9 @@ type Options struct {
 	// Ready reports whether the database answers. Nil means readiness covers
 	// the HTTP runtime only, as in tests that run without a database.
 	Ready func(context.Context) error
+	// Setup is first-run setup. Nil leaves its route out, as in tests that run
+	// without a database.
+	Setup SetupService
 }
 
 // readyTimeout bounds the readiness check, so a database that hangs makes
@@ -67,6 +70,9 @@ func New(options Options) *App {
 		writeJSON(w, r, map[string]string{"status": "ready", "scope": "database"})
 	}))
 	mux.HandleFunc("/metrics", getOnly(authorizeMetrics(options.MetricsToken, options.Metrics.Handler())))
+	if options.Setup != nil {
+		setupRoutes(mux, options.Setup, options.Logger)
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusNotFound, "No route matches this request.")
 	})

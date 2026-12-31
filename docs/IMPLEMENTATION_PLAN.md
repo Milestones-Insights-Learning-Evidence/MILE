@@ -29,7 +29,7 @@ Do not silently resolve conflicts by mixing incompatible requirements. Record th
 | Phase 0, foundation | Merged 11 December 2026; CI passes. The comparison with decisions workbook v9 remains (`docs/gates/phase-0.md`). | Finish the comparison. |
 | Phase 1, HTTP runtime | Re-verified and merged 16 December 2026; CI passes (`docs/gates/phase-1.md`). | None. |
 | Phase 2, persistence | Merged 26 December 2026 (PRs #5 and #6); CI passes (`docs/gates/phase-2.md`). | None. |
-| Phase 3, sign-in and setup | Started. The permissions matrix is agreed (`docs/permissions.md`), and `internal/authz` decides access from it. Migration `0008` holds roles, sessions and sign-in links, and `internal/auth` hashes passwords and makes tokens. | First-run setup and sign-in. |
+| Phase 3, sign-in and setup | Started. The permissions matrix is agreed (`docs/permissions.md`), and `internal/authz` decides access from it. Migration `0008` holds roles, sessions and sign-in links, and `internal/auth` hashes passwords and makes tokens. `internal/setup` creates the first administrator, then the organisation. | Sign-in and sessions, and with them the organisation form at the first sign-in. |
 | Phases 4 to 10 | Not started. | |
 | Validation track | Not started. It was due to start with Phase 2. | Start with Phase 3. |
 
@@ -272,6 +272,7 @@ Use `api -> application services -> repository interfaces`, with SQLc/pgx adapte
 | `extension/` (exported) | Bridge interfaces with safe Community stubs, and the points where an Enterprise build registers routes, migrations, job handlers, settings, entitlements and UI assets. No Enterprise implementation lives in this repository. |
 | `internal/config` | Validated environment settings and `_FILE` secrets. One prefix; no legacy aliases. |
 | `internal/authz` | Who may do what: the code form of `docs/permissions.md`, with no HTTP or database code. |
+| `internal/setup` | First-run setup. |
 | `internal/api`, `internal/auth` | HTTP, sessions, CSRF, request limits, basic OIDC. |
 | `internal/workflow`, `internal/reason`, `internal/hr` | Domain rules and evidence calculations. |
 | `internal/db` | Generated SQLc access; never edited by hand. |
@@ -411,7 +412,7 @@ Outcome: a protected installation that can create its organisation, its one depa
 
 Work:
 
-- One-time setup with an installation-local bootstrap secret and atomic first-admin creation.
+- One-time setup with a setup secret that the operator gives the server (`MILE_SETUP_SECRET`) and atomic first-admin creation: secret, name, email and password only. The first sign-in then asks for the organisation, department, time zone and working week, and opens nothing else until it has them.
 - Argon2id passwords, server-side sessions, rotation and revocation, secure cookies, CSRF, rate limits (in memory), logout, and a documented recovery procedure.
 - Tables for identity-provider links, role assignments, sessions, invitation links and reset links, each following section 6.6. Tokens are stored as hashes (DEC65). The IP address is kept on sessions and sign-in audit entries only; there is no "last active" indicator; a failed sign-in for an unknown name stores nothing that was typed (DEC71).
 - Roles: intern, mentor, department administrator, HR administrator, system administrator, with assignment rules. A person may hold more than one role.
@@ -420,7 +421,7 @@ Work:
 - Enforce authorisation at service and query boundaries, including exports and realtime subscriptions.
 - Basic OIDC: one provider configured by issuer URL, client ID and secret; accounts linked by verified email; a local administrator login always remains. The server keeps the provider's subject and no tokens (DEC59).
 - The master-key start-up check, from the first stored secret (ADR-08).
-- Settings framework: optional feature switches, with the protected settings that cannot be switched off. Setup asks for the installation time zone and working week.
+- Settings framework: optional feature switches, with the protected settings that cannot be switched off. The first sign-in asks for the installation time zone (a searchable list, preselected from the browser) and working week (seven check boxes).
 - Security headers, including a Content-Security-Policy that allows only the installation's own origin and a no-referrer policy. The server never fetches a link.
 - Externalise every user-facing string from the first screen. Display text that users type with automatic direction, so Arabic and mixed text read correctly.
 - Minimal setup and login UI; the API contract that generates the TypeScript client.

@@ -21,6 +21,9 @@ func RequestID(ctx context.Context) string {
 // middleware logs bounded route/method labels and server-generated IDs only.
 // Bodies, queries, headers, addresses and panic values are deliberately omitted.
 func middleware(options Options, next http.Handler) http.Handler {
+	// Refuses a change that a page on another site makes the browser send. It
+	// reads the headers browsers add themselves, so no token is needed.
+	crossOrigin := http.NewCrossOriginProtection()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var idBytes [16]byte
 		_, _ = rand.Read(idBytes[:]) // crypto/rand.Read fills the buffer or terminates.
@@ -69,6 +72,10 @@ func middleware(options Options, next http.Handler) http.Handler {
 		}()
 		if r.ContentLength > options.MaxBodyBytes {
 			writeProblem(tracked, r, http.StatusRequestEntityTooLarge, "The request body exceeds the configured limit.")
+			return
+		}
+		if crossOrigin.Check(r) != nil {
+			writeProblem(tracked, r, http.StatusForbidden, "The request came from another site.")
 			return
 		}
 		r.Body = http.MaxBytesReader(tracked, r.Body, options.MaxBodyBytes)

@@ -21,7 +21,8 @@ The customer holds every key (DEC32). The software encrypts three things itself:
 | Backup key | Outside the backup folder | See section 5 | New key for new backups; old key kept until its last backup is pruned |
 | Session, invitation and reset tokens | Database, as SHA-256 hashes (DEC65) | 32 random bytes each, sent to the browser once | Expire; a restore revokes all of them |
 | Passwords | Database, as Argon2id hashes (plan D4) | Parameters stored with each hash | Re-hashed on sign-in when parameters change |
-| Session and CSRF signing secrets, bootstrap secret, metrics token | Generated locally, or `_FILE` | 32 random bytes | Rotation ends sessions safely |
+| Setup secret (`MILE_SETUP_SECRET`) | Environment or `_FILE`, given by the operator; never generated or logged by MILE | At least 32 characters | Used once, by first-run setup; then removed |
+| Metrics token (`MILE_METRICS_TOKEN`) | Environment or `_FILE` | At least 32 characters | Replace it and restart |
 | Enterprise licence signing key | Offline, never on a build server | Ed25519 | Phase 9 |
 | Enterprise licence verification key | Embedded in the Enterprise binary | Ed25519 public key | With a new release |
 

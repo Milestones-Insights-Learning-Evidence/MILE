@@ -20,6 +20,7 @@ import (
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/config"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/database"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/observability"
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/setup"
 )
 
 // startupTimeout bounds connecting to the database and checking it before
@@ -113,6 +114,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, options O
 	if err := metrics.Register(db.Collectors()...); err != nil {
 		return fmt.Errorf("register database metrics: %w", err)
 	}
+	firstRun := setup.New(db, cfg.SetupSecret)
+	if err := reportSetup(ctx, firstRun, logger); err != nil {
+		return err
+	}
 	handler, err := newHandler(api.Options{
 		Logger:       logger,
 		Metrics:      metrics,
@@ -120,6 +125,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, options O
 		MaxBodyBytes: cfg.MaxBodyBytes,
 		Extension:    bridge,
 		Ready:        db.Ping,
+		Setup:        firstRun,
 	})
 	if err != nil {
 		return err
@@ -158,6 +164,24 @@ func openDatabase(ctx context.Context, cfg config.Config, logger *slog.Logger) (
 	}
 	logger.Info("database connected", "role", role.User, "server_version", role.ServerVersion, "max_connections", cfg.DatabaseMaxConns)
 	return db, nil
+}
+
+// reportSetup tells the operator, at each start, what creating the first account
+// needs from them. It never logs the secret.
+func reportSetup(ctx context.Context, s *setup.Service, logger *slog.Logger) error {
+	needed, err := s.NeedsAdministrator(ctx)
+	switch {
+	case err != nil:
+		return err
+	case needed && !s.SecretConfigured():
+		logger.Warn("MILE has no administrator yet, and creating one needs a secret: set MILE_SETUP_SECRET or MILE_SETUP_SECRET_FILE " +
+			"(generate one with: openssl rand -hex 32) and start the server again")
+	case needed:
+		logger.Info("MILE is waiting for its first administrator")
+	case s.SecretConfigured():
+		logger.Info("MILE has its first administrator; MILE_SETUP_SECRET is no longer used and can be removed")
+	}
+	return nil
 }
 
 // checkDatabaseTLS refuses, in production, a database connection that does not

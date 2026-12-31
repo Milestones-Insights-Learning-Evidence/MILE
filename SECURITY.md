@@ -159,7 +159,7 @@ The software is self-hosted. The customer who runs it is responsible for the dep
 - the database server: access control, network exposure, patching and disk encryption
 - keeping a spare copy of the master key together with the private backup key, offline and away from the backups and the server: a full restore needs both
 - backups: where they are stored, more than one copy, and how long copies are kept
-- protecting the metrics endpoint and bootstrap secret
+- protecting the metrics endpoint and the setup secret, and running first-run setup before the server is open to others
 - applying security releases promptly
 - lawful use of the intern data the software holds
 
