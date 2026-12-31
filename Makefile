@@ -180,7 +180,7 @@ migrate:
 test-db:
 	@set -a; . ./$(DEV_ENV); set +a; \
 	MILE_TEST_REQUIRE_DATABASE=1 MILE_TEST_PG_EXEC="docker exec -i $$($(COMPOSE) ps -q postgres)" \
-	$(GO) test -count=1 ./internal/database/...
+	$(GO) test -count=1 ./app/... ./internal/database/... ./internal/setup/...
 
 generate:
 	$(SQLC) generate

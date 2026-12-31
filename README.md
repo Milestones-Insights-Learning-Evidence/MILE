@@ -20,6 +20,7 @@ This repository is the whole Community edition, and every file in it is MIT-lice
 | `internal/observability/` | MIT | Structured JSON logging (`log/slog`) and instance-scoped Prometheus metrics (`mile_*`). |
 | `internal/auth/` | MIT | Password hashes (Argon2id) and one-time tokens. Sign-in itself comes later in Phase 3. |
 | `internal/authz/` | MIT | Who may do what: the code form of the permissions matrix in `docs/permissions.md`. |
+| `internal/setup/` | MIT | First-run setup: creates the first administrator, then the organisation and its department, each once. |
 | `internal/database/` | MIT | PostgreSQL connection pool, the start-up checks of the role and schema version, the migration runner behind `mile migrate`, and transactions with retry. The SQL migrations are embedded in the binary from `internal/database/migrations/`. |
 | `db/` | MIT | `SCHEMA.md` (the schema description), `roles.sql` (the database roles, run once by an administrator) and `query/` (the SQL that `make generate` turns into `internal/db/` with sqlc). |
 | `ui/` | MIT | Static SvelteKit frontend (Phase 4). |
@@ -37,7 +38,7 @@ The Enterprise edition is not in this repository. It is built in a private repos
 | **Phase 0** | Repository foundation, licensing boundaries, ADRs, CI, and strict config loader | Realigned with plan v4.1 and merged; owner's open items in `docs/gates/phase-0.md` |
 | **Phase 1** | HTTP runtime (`mile serve`), graceful drain, RFC 9457 errors, `/healthz`, `/readyz`, `/metrics`, Prometheus/Grafana baseline, container image | Re-verified in CI: container smoke test and tests with no network; gate evidence in `docs/gates/phase-1.md` |
 | **Phase 2** | PostgreSQL persistence: schema, database roles, append-only protection, migrations, and SQLc adapters | Merged and tested in CI on PostgreSQL 16 to 19; gate evidence in `docs/gates/phase-2.md` |
-| **Phase 3** | Authentication (Argon2id, sessions, CSRF, basic OIDC), roles and permissions, and first-run setup | Planned |
+| **Phase 3** | Authentication (Argon2id, sessions, CSRF, basic OIDC), roles and permissions, and first-run setup | In progress: permissions, password hashing and first-run setup are built; sign-in is next |
 | **Phase 4** | First usable workflow slice: the board, task versioning (`409`), and reason prompts on backward moves (`428`) | Planned |
 | **Phase 5** | Background work inside the server process: a PostgreSQL-backed job queue, scheduler, and notification outbox | Planned |
 | **Phase 6–10** | HR review experience, retention and backup, Community release, Enterprise edition, release automation | Planned |
@@ -101,13 +102,14 @@ psql "postgres://ADMIN@DBHOST:5432/postgres" \
   -v retention_password="$RETENTION_PASSWORD" -v backup_password="$BACKUP_PASSWORD" \
   -f db/roles.sql
 
-# 2. The connection URLs, the metrics token and the certificate of the authority that issued your
+# 2. The connection URLs, the metrics token, the setup secret and the certificate of the authority that issued your
 #    database server's certificate, as files readable by user 10001.
 mkdir -p secrets
 cp /path/to/your-ca.crt secrets/db_ca.crt
 printf '%s' "postgres://mile_migrator:$MIGRATOR_PASSWORD@DBHOST:5432/mile?sslmode=verify-full&sslrootcert=/run/secrets/db_ca.crt" > secrets/mile_migrator_url
 printf '%s' "postgres://mile_app:$APP_PASSWORD@DBHOST:5432/mile?sslmode=verify-full&sslrootcert=/run/secrets/db_ca.crt" > secrets/mile_database_url
 openssl rand -hex 32 > secrets/mile_metrics_token
+openssl rand -hex 32 > secrets/mile_setup_secret
 
 # 3. Apply the migrations, as mile_migrator. Run this again after every upgrade; a rerun applies nothing.
 docker run --rm \
@@ -122,8 +124,10 @@ docker run --rm -p 127.0.0.1:8000:8000 \
   -e MILE_ENV=production -e MILE_APP_DOMAIN=mile.example.org \
   -e MILE_DATABASE_URL_FILE=/run/secrets/mile_database_url \
   -e MILE_METRICS_TOKEN_FILE=/run/secrets/mile_metrics_token \
+  -e MILE_SETUP_SECRET_FILE=/run/secrets/mile_setup_secret \
   -v "$PWD/secrets/mile_database_url:/run/secrets/mile_database_url:ro" \
   -v "$PWD/secrets/mile_metrics_token:/run/secrets/mile_metrics_token:ro" \
+  -v "$PWD/secrets/mile_setup_secret:/run/secrets/mile_setup_secret:ro" \
   -v "$PWD/secrets/db_ca.crt:/run/secrets/db_ca.crt:ro" \
   mile:dev
 ```
@@ -131,6 +135,32 @@ docker run --rm -p 127.0.0.1:8000:8000 \
 Replace `ADMIN` and `DBHOST` with your server's administrator and host name; `DBHOST` must be reachable from inside the container (a container on the same Docker network, or the server's address, not `127.0.0.1`). With `MILE_ENV=production`, both commands refuse to start unless the database URL uses `sslmode=verify-full`, which checks that the server's certificate comes from the authority in `sslrootcert` and carries the host name in the URL; `sslrootcert=system` trusts the public authorities instead. A database on the same machine is exempt. To accept an unverified connection, set `MILE_DATABASE_ALLOW_INSECURE=true`; each start then logs a warning. `migrate` logs `"schema up to date"` with the schema version and the number of migrations it applied.
 
 The image listens on every interface of the container, so the metrics token is required; without it the container refuses to start and says how to fix it. `-p 127.0.0.1:8000:8000` keeps the port on this machine. Stop it with `docker stop -t 15` so it can finish draining. `make container-smoke` builds the image and runs the same smoke test as CI, which does all of the above against a throwaway PostgreSQL. See `docs/operations/monitoring.md` for details.
+
+### First-run Setup
+
+A new installation has no accounts and no organisation. They are created in two steps, each of which happens once:
+
+1. **The first account.** Whoever knows the setup secret enters it with their name, email and password, and becomes the system administrator.
+2. **The organisation.** At the first sign-in MILE asks for the organisation, its one department, the time zone and the working days, and opens nothing else until it has them. The administrator also becomes the HR and department administrator of that department.
+
+Step 2 and the screens for both steps arrive with sign-in, later in Phase 3. Until then, send step 1 yourself:
+
+```bash
+cat > setup.json <<'JSON'
+{
+  "setup_secret": "the content of secrets/mile_setup_secret",
+  "name": "Mona Adel",
+  "email": "mona@example.org",
+  "password": "at least 12 characters"
+}
+JSON
+curl -i -H "Content-Type: application/json" --data-binary @setup.json http://127.0.0.1:8000/api/v1/setup
+rm setup.json   # it holds a password
+```
+
+The answer is `204` when the account exists, `403` for a wrong setup secret, `409` when there already is a first administrator, and `422` with the name of each field that cannot be used. The setup secret has no use afterwards; delete its file and remove its two lines from the command above.
+
+MILE never generates or logs a setup secret, because a log can be read by more people than should own the installation. Without `MILE_SETUP_SECRET` the server still starts, logs a warning, and refuses to create the first account.
 
 ---
 
@@ -163,6 +193,7 @@ Secret-capable settings support `*_FILE` variants (up to 64 KiB, trailing `\r\n`
 | `MILE_DATABASE_ALLOW_INSECURE` | Yes | `false` | `true` lets `serve` and `migrate` run in production over a connection that does not verify the database server (see above). Each start logs a warning. |
 | `MILE_LICENSE_FILE` | No *(is a path)* | `/etc/mile/mile_enterprise.lic` | Path to the Enterprise `.lic` file (verified in Phase 9). |
 | `MILE_METRICS_TOKEN` | Yes | *(empty)* | Bearer token protecting `/metrics`. Must be `>= 32` non-whitespace characters when `MILE_ENV=production` or when `MILE_HTTP_ADDR` binds beyond loopback. |
+| `MILE_SETUP_SECRET` | Yes | *(empty)* | Protects first-run setup: whoever sends it becomes the first administrator. At least 32 non-whitespace characters (`openssl rand -hex 32`). Without it the first account cannot be created; afterwards it does nothing. |
 | `MILE_HTTP_READ_TIMEOUT_SEC` | Yes | `10` | Maximum duration (seconds) for reading an entire request. |
 | `MILE_HTTP_READ_HEADER_TIMEOUT_SEC` | Yes | `5` | Maximum duration (seconds) allowed to read request headers. |
 | `MILE_HTTP_WRITE_TIMEOUT_SEC` | Yes | `15` | Maximum duration (seconds) before timing out writes of the response. |

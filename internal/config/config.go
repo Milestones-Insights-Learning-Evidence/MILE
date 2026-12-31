@@ -31,12 +31,14 @@ type Config struct {
 	DatabaseAllowInsecure bool
 	LicenseFile           string
 	MetricsToken          string
-	ReadTimeout           time.Duration
-	ReadHeaderTimeout     time.Duration
-	WriteTimeout          time.Duration
-	IdleTimeout           time.Duration
-	ShutdownTimeout       time.Duration
-	MaxBodyBytes          int64
+	// SetupSecret protects first-run setup. Afterwards it does nothing.
+	SetupSecret       string
+	ReadTimeout       time.Duration
+	ReadHeaderTimeout time.Duration
+	WriteTimeout      time.Duration
+	IdleTimeout       time.Duration
+	ShutdownTimeout   time.Duration
+	MaxBodyBytes      int64
 }
 
 // Load reads MILE_* variables only. Nothing has shipped under an earlier name, so
@@ -61,6 +63,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		HTTPAddr:     read("127.0.0.1:8000", "MILE_HTTP_ADDR"),
 		DatabaseURL:  read("", "MILE_DATABASE_URL"),
 		MetricsToken: read("", "MILE_METRICS_TOKEN"),
+		SetupSecret:  read("", "MILE_SETUP_SECRET"),
 	}
 	c.LogLevel = logLevel(read("INFO", "MILE_LOG_LEVEL"), &problems)
 	c.DatabaseAllowInsecure = allowInsecure(read("false", allowInsecureSetting), &problems)
@@ -146,6 +149,9 @@ func (c Config) Validate() error {
 	}
 	if strings.ContainsAny(c.MetricsToken, " \t\r\n") {
 		problems = append(problems, errors.New("MILE_METRICS_TOKEN must not contain whitespace"))
+	}
+	if c.SetupSecret != "" && (len(c.SetupSecret) < 32 || strings.ContainsAny(c.SetupSecret, " \t\r\n")) {
+		problems = append(problems, errors.New("MILE_SETUP_SECRET must be at least 32 characters without whitespace; generate one with: openssl rand -hex 32"))
 	}
 	loopback := host == "localhost"
 	if ip := net.ParseIP(host); ip != nil {

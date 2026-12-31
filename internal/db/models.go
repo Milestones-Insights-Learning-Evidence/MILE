@@ -3,3 +3,52 @@
 //   sqlc v1.32.0
 
 package db
+
+import (
+	"database/sql/driver"
+	"fmt"
+)
+
+type GrantedRole string
+
+const (
+	GrantedRoleMentor          GrantedRole = "mentor"
+	GrantedRoleDepartmentAdmin GrantedRole = "department_admin"
+	GrantedRoleHrAdmin         GrantedRole = "hr_admin"
+	GrantedRoleSystemAdmin     GrantedRole = "system_admin"
+)
+
+func (e *GrantedRole) Scan(src any) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = GrantedRole(s)
+	case string:
+		*e = GrantedRole(s)
+	default:
+		return fmt.Errorf("unsupported scan type for GrantedRole: %T", src)
+	}
+	return nil
+}
+
+type NullGrantedRole struct {
+	GrantedRole GrantedRole
+	Valid       bool // Valid is true if GrantedRole is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullGrantedRole) Scan(value any) error {
+	if value == nil {
+		ns.GrantedRole, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.GrantedRole.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullGrantedRole) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.GrantedRole), nil
+}

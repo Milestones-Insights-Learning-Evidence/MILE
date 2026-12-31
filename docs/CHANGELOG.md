@@ -207,3 +207,17 @@ PR #6 merged as `1db749a`; CI passed on the pull request and on `main`.
 | Migration `0008_identity` | Four tables: role history (`role_events`, with the view `user_roles`), identity-provider links, sessions, and invitation and reset links. The database keeps the last administrator who can sign in, ends access when an account is deactivated, and sets every expiry. New setting `session.lifetime_hours`: 12 by default, 1 to 168. |
 | `internal/auth` | Argon2id password hashes (64 MiB, 3 passes, 4 threads: the second option of RFC 9106), at most four at a time, and random one-time tokens stored as SHA-256. A new password needs 12 characters. Nothing calls it yet. |
 | Dependencies | New: `golang.org/x/crypto` v0.62.0 (BSD-3-Clause), for Argon2id. `golang.org/x/text` is now used directly, and it, `x/sync` and `x/sys` moved up with it. |
+
+---
+
+## First-run setup - 2026-12-31
+
+PR #8 merged as `71db47f`.
+
+| Change | Detail |
+| --- | --- |
+| First-run setup | Two steps in `internal/setup`, each one transaction that succeeds once, also when several people send it at the same moment. `POST /api/v1/setup` creates the first administrator from a name, an email and a password. The organisation, department, time zone and working days are asked at the first sign-in, so the first form stays short; that step has its rules and tests, and gets its route with sign-in. |
+| `MILE_SETUP_SECRET` | New setting. The first account needs it, and without it the server starts, warns, and refuses to create one. The operator generates it; MILE does not, because a generated one would have to be printed in a log. |
+| Requests from other sites | Refused with 403 for every request that changes something, from what the browser reports (`Sec-Fetch-Site`, `Origin`). No signing secret is needed, so ADR-08 no longer lists one. |
+| API errors | A `422` answer names each field that cannot be used, with a fixed code that the interface will translate. |
+| Tests | `internal/dbtest` creates the throwaway databases for every package. `make test-db`, CI and the container smoke test cover setup. |

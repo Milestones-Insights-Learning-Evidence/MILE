@@ -68,7 +68,7 @@ After a task is reassigned, the earlier assignee sees the events from their own 
 | `role.grant_system` | Grant or remove the system administrator role | 3 | - | - | - | - | all |
 | `cohort.manage` | Create and edit a cohort, its dates and review days | 3 | - | - | dept | dept | - |
 | `membership.manage` | Add an intern to a cohort, end a membership, name its mentors | 3 | - | - | dept | dept | - |
-| `settings.system` | Mail, Slack, identity provider, backups, time zone, working week | 3 | - | - | - | - | all |
+| `settings.system` | Mail, Slack, identity provider, backups, time zone, working week, and the names of the organisation and its department | 3 | - | - | - | - | all |
 | `settings.people` | Retention periods, undo window, confirmation days, notebook levels, optional features | 3 | - | - | - | all | - |
 | `audit.read` | Read the audit log and the settings change log | 3 | - | - | - | all | all |
 | `task.read` | See a task, its comments and its history | 4 | own | named | dept | dept | - |
@@ -104,7 +104,7 @@ After a task is reassigned, the earlier assignee sees the events from their own 
 | `backup.read` | See when backups ran and whether they worked | 7 | - | - | - | - | all |
 <!-- matrix:end -->
 
-Everyone signed in can also change their own password, end their own sessions, read their own notifications and see the names of people who acted on records they can read.
+Everyone signed in can also change their own password and display name, end their own sessions, read their own notifications and see the names of people who acted on records they can read.
 
 A system administrator with access to the server can export or erase a person from the command line (DEC67). The command line acts with the server's rights, not through this matrix. The database records every erasure, and MILE audits both commands.
 
@@ -141,7 +141,7 @@ PM-1 to PM-6 were accepted by the owner on 28 December 2026, PM-7 and PM-8 on 29
 | PM-2 | Only an HR administrator can make someone an HR or department administrator. | A system administrator who could grant it could give themselves access to evidence, which DEC68 rules out. |
 | PM-3 | The HR administrator edits the reason list and what counts. The department administrator edits the columns. | The list applies to the whole installation and decides what counts in a review. Columns belong to one department. |
 | PM-4 | An intern chooses tags when creating their own task, and cannot change them later. | Tags decide which skill a counted reason belongs to. |
-| PM-5 | Setup gives the first person all three administrator roles. A recovery command on the server can appoint a new HR administrator, and it is audited. | A small company can start with one person, and no one is ever locked out. |
+| PM-5 | Setup gives the first person all three administrator roles: system administrator with the account, and the two department roles when that person creates the department at the first sign-in. A recovery command on the server can appoint a new HR administrator, and it is audited. | A small company can start with one person, and no one is ever locked out. |
 | PM-6 | Adding someone who already holds a role to a cohort asks for confirmation first. | It makes them an intern as well: they count in the licence, and rule 1 applies to them. |
 | PM-7 | After a membership ends, its last mentors can still confirm or reject what was waiting and finish the review, as section 3 describes. | A reason given on the last day could otherwise never be confirmed, and the review could not be completed. |
 | PM-8 | A department administrator can deactivate interns and mentors, but no administrator. HR and system administrators can still deactivate any account in their scope. | Otherwise a department administrator could lock out the people who judge the evidence. |
