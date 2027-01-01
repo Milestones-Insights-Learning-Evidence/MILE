@@ -21,6 +21,7 @@ import (
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/config"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/database"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/observability"
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/people"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/setup"
 )
 
@@ -128,6 +129,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, options O
 		Ready:        db.Ping,
 		Setup:        firstRun,
 		Sessions:     auth.NewSessions(db),
+		People:       people.New(db),
+		PublicURL:    publicURL(cfg),
 		// Outside production MILE is often tried without HTTPS.
 		SecureCookies:  cfg.Env == "production",
 		TrustedProxies: cfg.TrustedProxies,
@@ -142,6 +145,20 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, options O
 	}
 	logger.Info("HTTP runtime listening", "address", listener.Addr().String(), "edition", edition, "version", version, "readiness_scope", "database")
 	return api.Serve(ctx, server, listener, cfg.ShutdownTimeout, handler.BeginShutdown, logger)
+}
+
+// publicURL is the address of MILE in a browser, which goes into invitation
+// links. In production a reverse proxy serves it over HTTPS; elsewhere the browser
+// reaches this process directly.
+func publicURL(cfg config.Config) string {
+	if cfg.Env == "production" {
+		return "https://" + cfg.AppDomain
+	}
+	if _, _, err := net.SplitHostPort(cfg.AppDomain); err == nil {
+		return "http://" + cfg.AppDomain
+	}
+	_, port, _ := net.SplitHostPort(cfg.HTTPAddr) // config checked it
+	return "http://" + net.JoinHostPort(cfg.AppDomain, port)
 }
 
 // openDatabase connects as the application role and refuses to continue unless

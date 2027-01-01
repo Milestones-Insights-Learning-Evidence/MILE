@@ -20,6 +20,8 @@ This repository is the whole Community edition, and every file in it is MIT-lice
 | `internal/observability/` | MIT | Structured JSON logging (`log/slog`) and instance-scoped Prometheus metrics (`mile_*`). |
 | `internal/auth/` | MIT | Signing in: password hashes (Argon2id), one-time tokens, sessions, and limits on wrong attempts. |
 | `internal/authz/` | MIT | Who may do what: the code form of the permissions matrix in `docs/permissions.md`. |
+| `internal/input/` | MIT | The rules for what people type: names, emails, passwords and identifiers. |
+| `internal/people/` | MIT | Accounts and cohorts: invitations, joining, and who is an intern in which cohort. |
 | `internal/setup/` | MIT | First-run setup: creates the first administrator, then the organisation and its department, each once. |
 | `internal/database/` | MIT | PostgreSQL connection pool, the start-up checks of the role and schema version, the migration runner behind `mile migrate`, and transactions with retry. The SQL migrations are embedded in the binary from `internal/database/migrations/`. |
 | `db/` | MIT | `SCHEMA.md` (the schema description), `roles.sql` (the database roles, run once by an administrator) and `query/` (the SQL that `make generate` turns into `internal/db/` with sqlc). |
@@ -190,6 +192,36 @@ curl -b cookies.txt -X DELETE http://127.0.0.1:8000/api/v1/session    # sign out
 With `MILE_ENV=production` the session cookie works over HTTPS only, so use the address of your reverse proxy there. A session lasts 12 hours. After 10 wrong passwords for one account from one address, MILE refuses more for up to 15 minutes; there are higher limits for one address and for one account.
 
 MILE never generates or logs a setup secret, because a log can be read by more people than should own the installation. Without `MILE_SETUP_SECRET` the server still starts, logs a warning, and refuses to create the first account.
+
+### Invite People
+
+Nobody can sign themselves up. An administrator creates the account, and MILE answers with a link that works once, within 7 days. Send it to the person in any way you like; no mail server is needed. The person opens it, chooses a password, and can then sign in. MILE stores only a hash of the link, so it shows the link once; for a lost link, make a new one, and the old one stops working.
+
+An intern always belongs to a cohort, one intake with a first and a last day, so create that first. The screens for this come later in Phase 3. Until then, signed in as above:
+
+```bash
+api=http://127.0.0.1:8000/api/v1
+json="Content-Type: application/json"
+curl -b cookies.txt $api/session      # shows the department_id to use below
+
+curl -b cookies.txt -H "$json" $api/cohorts \
+  --data-binary '{"name": "Spring 2027", "department_id": "DEPARTMENT", "starts_on": "2027-02-01", "ends_on": "2027-04-30"}'
+curl -b cookies.txt -H "$json" $api/invitations \
+  --data-binary '{"name": "Omar Nabil", "email": "omar@example.org", "cohort_id": "COHORT"}'
+curl -b cookies.txt -H "$json" $api/invitations \
+  --data-binary '{"name": "Layla Hassan", "email": "layla@example.org", "roles": [{"role": "mentor", "department_id": "DEPARTMENT"}]}'
+curl -b cookies.txt -X POST $api/people/PERSON/invitation      # a new link for someone who has not joined
+```
+
+The page behind the link does not exist yet, so for now the person sends the part after `#` and a password:
+
+```bash
+echo '{"token": "THE PART AFTER #", "password": "at least 12 characters"}' > join.json
+curl -i -H "$json" --data-binary @join.json $api/join
+rm join.json
+```
+
+The roles are `mentor`, `department_admin`, `hr_admin` and `system_admin`; `docs/permissions.md` says who may give which.
 
 ---
 

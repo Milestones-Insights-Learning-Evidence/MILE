@@ -8,6 +8,7 @@ import (
 
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/auth"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/authz"
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/input"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/setup"
 )
 
@@ -66,7 +67,7 @@ func setupRoutes(mux *http.ServeMux, service SetupService, s *sessions) {
 			if !errors.Is(err, setup.ErrWrongSecret) {
 				limiter.Return(key)
 			}
-			var invalid setup.Invalid
+			var invalid input.Invalid
 			switch {
 			case err == nil:
 				logger.Info("first administrator created", "request_id", RequestID(r.Context()))
@@ -92,7 +93,7 @@ func setupRoutes(mux *http.ServeMux, service SetupService, s *sessions) {
 				return
 			}
 			err := service.CreateOrganisation(r.Context(), session.Caller, in)
-			var invalid setup.Invalid
+			var invalid input.Invalid
 			switch {
 			case err == nil:
 				logger.Info("organisation created; setup is complete", "request_id", RequestID(r.Context()))

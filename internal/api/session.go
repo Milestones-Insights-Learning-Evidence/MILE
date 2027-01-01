@@ -2,9 +2,7 @@ package api
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -22,8 +20,9 @@ type SessionService interface {
 	SignOut(ctx context.Context, session auth.Session, client auth.Client) error
 }
 
-// signInTimeout bounds a sign-in, which can wait for others to be checked.
-const signInTimeout = 10 * time.Second
+// passwordTimeout bounds checking or setting a password, which can wait for
+// others to be finished.
+const passwordTimeout = 10 * time.Second
 
 type sessions struct {
 	service SessionService
@@ -70,7 +69,7 @@ func (s *sessions) signIn(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), signInTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), passwordTimeout)
 	defer cancel()
 	token, expires, err := s.service.SignIn(ctx, in.Email, in.Password, s.clients.of(r), s.token(r))
 	var tooMany auth.TooManyAttempts
@@ -84,9 +83,7 @@ func (s *sessions) signIn(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &tooMany):
 		writeTooMany(w, r, s.logger, tooMany.Wait)
 	case errors.Is(err, context.DeadlineExceeded):
-		s.logger.Warn("a sign-in was not finished in time", "request_id", RequestID(r.Context()))
-		w.Header().Set("Retry-After", "5")
-		writeProblem(w, r, http.StatusServiceUnavailable, "The server is busy. Try again in a few seconds.")
+		writeBusy(w, r, s.logger)
 	default:
 		writeFailure(w, r, s.logger, err)
 	}
@@ -99,12 +96,12 @@ func (s *sessions) show(w http.ResponseWriter, r *http.Request, session auth.Ses
 		return
 	}
 	answer := sessionAnswer{
-		Person:            personAnswer{ID: idText(session.Caller.ID), Name: session.Name, Email: session.Email},
+		Person:            personAnswer{ID: authz.FormatID(session.Caller.ID), Name: session.Name, Email: session.Email},
 		Roles:             []roleAnswer{},
 		NeedsOrganisation: needed,
 	}
 	for _, g := range session.Caller.Grants {
-		answer.Roles = append(answer.Roles, roleAnswer{Role: g.Role, Department: idText(g.Department)})
+		answer.Roles = append(answer.Roles, roleAnswer{Role: g.Role, Department: authz.FormatID(g.Department)})
 	}
 	writeJSON(w, r, answer)
 }
@@ -118,8 +115,23 @@ func (s *sessions) signOut(w http.ResponseWriter, r *http.Request, session auth.
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// signedIn runs a handler for a signed-in person and answers 401 for anyone
-// else. Every route needs it unless it says otherwise in New.
+// ready is what every route for signed-in people uses, except those of setup and
+// of the session itself: until the organisation exists, nothing else opens.
+func (s *sessions) ready(next func(http.ResponseWriter, *http.Request, auth.Session)) http.HandlerFunc {
+	return s.signedIn(func(w http.ResponseWriter, r *http.Request, session auth.Session) {
+		needed, err := s.setup.NeedsOrganisation(r.Context())
+		switch {
+		case err != nil:
+			writeFailure(w, r, s.logger, err)
+		case needed:
+			writeProblem(w, r, http.StatusConflict, "Setup is not finished: describe the organisation first.")
+		default:
+			next(w, r, session)
+		}
+	})
+}
+
+// signedIn runs a handler for a signed-in person and answers 401 for anyone else.
 func (s *sessions) signedIn(next func(http.ResponseWriter, *http.Request, auth.Session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := s.token(r)
@@ -172,17 +184,14 @@ func (s *sessions) forget(w http.ResponseWriter) {
 	http.SetCookie(w, cookie)
 }
 
+func writeBusy(w http.ResponseWriter, r *http.Request, logger *slog.Logger) {
+	logger.Warn("a password was not processed in time", "request_id", RequestID(r.Context()))
+	w.Header().Set("Retry-After", "5")
+	writeProblem(w, r, http.StatusServiceUnavailable, "The server is busy. Try again in a few seconds.")
+}
+
 func writeTooMany(w http.ResponseWriter, r *http.Request, logger *slog.Logger, wait time.Duration) {
 	logger.Warn("too many wrong attempts", "request_id", RequestID(r.Context()))
 	w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 	writeProblem(w, r, http.StatusTooManyRequests, "Too many wrong attempts. Try again later.")
-}
-
-// idText is the usual form of a UUID, or empty for none.
-func idText(id authz.ID) string {
-	if id == (authz.ID{}) {
-		return ""
-	}
-	h := hex.EncodeToString(id[:])
-	return fmt.Sprintf("%s-%s-%s-%s-%s", h[:8], h[8:12], h[12:16], h[16:20], h[20:])
 }

@@ -273,7 +273,7 @@ jobs:
       # TestSchema checks every rule in db/SCHEMA.md as the real roles; the setup and
       # auth tests run first-run setup and sign-in, several at once included.
       - name: Run the database integration tests
-        run: go test -v -count=1 ./app/... ./internal/auth/... ./internal/database/... ./internal/setup/...
+        run: go test -v -count=1 ./app/... ./internal/auth/... ./internal/database/... ./internal/people/... ./internal/setup/...
 
       - name: Show the database log on failure
         if: failure()

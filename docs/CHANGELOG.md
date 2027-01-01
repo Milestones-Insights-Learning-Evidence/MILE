@@ -226,6 +226,8 @@ PR #8 merged as `71db47f`.
 
 ## Sign-in - 2026-12-31
 
+PR #9 (first-run setup) merged as `8678ec0`.
+
 | Change | Detail |
 | --- | --- |
 | Sign-in and sessions | `POST`, `GET` and `DELETE /api/v1/session` sign in, show who is signed in with their roles, and sign out. A session is a random token in a cookie that no script can read; the database holds its hash. It lasts 12 hours, and ends at once when the account is deactivated. |
@@ -234,3 +236,17 @@ PR #8 merged as `71db47f`.
 | `MILE_TRUSTED_PROXIES` | New setting (TM-10). MILE believes the `X-Forwarded-For` header only from the reverse proxies listed there. |
 | Audit | Each sign-in and sign-out is recorded with its address. A failed one for an unknown account records nothing that was typed (DEC71). |
 | Tests | `internal/dbtest/migrated` opens a throwaway database at the newest schema. |
+
+---
+
+## Invitations - 2027-01-01
+
+| Change | Detail |
+| --- | --- |
+| Invitations | `POST /api/v1/invitations` creates an account and answers with a one-time link, valid for 7 days. It is either an intern of a cohort or someone with roles; `docs/permissions.md` decides who may invite whom. `POST /api/v1/people/{id}/invitation` replaces a lost link. The link is shown once, and its secret part follows a `#`, which browsers never send to a server, so it reaches no log. |
+| Joining | `POST /api/v1/join/invitation` says whom a link is for, and `POST /api/v1/join` sets the password. A link works once. |
+| Cohorts | `GET` and `POST /api/v1/cohorts`. An intern gets their access from a cohort, so one has to exist first. It gets the review days 30, 60 and 90. |
+| Setup gate | Every route for signed-in people answers `409` until the organisation exists, except those of setup and of the session. |
+| Migration `0009_join_and_cohort_audit` | Two audited events: `account.join` and `cohort.change`. |
+| `internal/input` | The rules for names, emails and passwords, moved out of `internal/setup` so that every form uses the same ones. |
+| Plan | Links will also be sent by email when a mail server is configured, in Phase 3 instead of Phase 5. Not built yet. |

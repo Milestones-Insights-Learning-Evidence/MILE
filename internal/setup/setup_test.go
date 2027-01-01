@@ -11,6 +11,7 @@ import (
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/authz"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/dbtest"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/dbtest/migrated"
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/input"
 )
 
 const secret = "0123456789abcdef0123456789abcdef"
@@ -56,7 +57,7 @@ func TestCreateAdministrator(t *testing.T) {
 	}
 	bad := administrator()
 	bad.Email = ""
-	var invalid Invalid
+	var invalid input.Invalid
 	if err := s.CreateAdministrator(ctx, secret, bad); !errors.As(err, &invalid) {
 		t.Errorf("no email: err %v; want Invalid", err)
 	}
@@ -115,7 +116,7 @@ func TestCreateOrganisation(t *testing.T) {
 	}
 	bad := organisation()
 	bad.TimeZone = "Cairo"
-	var invalid Invalid
+	var invalid input.Invalid
 	if err := s.CreateOrganisation(ctx, caller, bad); !errors.As(err, &invalid) {
 		t.Errorf("a bad time zone: err %v; want Invalid", err)
 	}
@@ -229,18 +230,18 @@ func TestAdministratorRules(t *testing.T) {
 	long := strings.Repeat("a", 201)
 	for name, tc := range map[string]struct {
 		change func(*Administrator)
-		want   Invalid
+		want   input.Invalid
 	}{
-		"good":                 {func(*Administrator) {}, Invalid{}},
-		"empty":                {func(in *Administrator) { *in = Administrator{} }, Invalid{"name": "required", "email": "required", "password": "required"}},
-		"long name":            {func(in *Administrator) { in.Name = long }, Invalid{"name": "too_long"}},
-		"no @":                 {func(in *Administrator) { in.Email = "mona" }, Invalid{"email": "invalid"}},
-		"a name with an email": {func(in *Administrator) { in.Email = "Mona <mona@acme.test>" }, Invalid{"email": "invalid"}},
-		"two addresses":        {func(in *Administrator) { in.Email = "a@acme.test, b@acme.test" }, Invalid{"email": "invalid"}},
-		"a long address":       {func(in *Administrator) { in.Email = long + long + "@acme.test" }, Invalid{"email": "too_long"}},
-		"short password":       {func(in *Administrator) { in.Password = "short" }, Invalid{"password": "too_short"}},
-		"long password":        {func(in *Administrator) { in.Password = strings.Repeat("a", 1025) }, Invalid{"password": "too_long"}},
-		"password not text":    {func(in *Administrator) { in.Password = strings.Repeat("\xff", 12) }, Invalid{"password": "invalid"}},
+		"good":                 {func(*Administrator) {}, input.Invalid{}},
+		"empty":                {func(in *Administrator) { *in = Administrator{} }, input.Invalid{"name": "required", "email": "required", "password": "required"}},
+		"long name":            {func(in *Administrator) { in.Name = long }, input.Invalid{"name": "too_long"}},
+		"no @":                 {func(in *Administrator) { in.Email = "mona" }, input.Invalid{"email": "invalid"}},
+		"a name with an email": {func(in *Administrator) { in.Email = "Mona <mona@acme.test>" }, input.Invalid{"email": "invalid"}},
+		"two addresses":        {func(in *Administrator) { in.Email = "a@acme.test, b@acme.test" }, input.Invalid{"email": "invalid"}},
+		"a long address":       {func(in *Administrator) { in.Email = long + long + "@acme.test" }, input.Invalid{"email": "too_long"}},
+		"short password":       {func(in *Administrator) { in.Password = "short" }, input.Invalid{"password": "too_short"}},
+		"long password":        {func(in *Administrator) { in.Password = strings.Repeat("a", 1025) }, input.Invalid{"password": "too_long"}},
+		"password not text":    {func(in *Administrator) { in.Password = strings.Repeat("\xff", 12) }, input.Invalid{"password": "invalid"}},
 	} {
 		in := administrator()
 		tc.change(&in)
@@ -253,22 +254,22 @@ func TestAdministratorRules(t *testing.T) {
 func TestOrganisationRules(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change func(*Organisation)
-		want   Invalid
+		want   input.Invalid
 	}{
-		"good":               {func(*Organisation) {}, Invalid{}},
-		"200 Arabic letters": {func(in *Organisation) { in.Department = strings.Repeat("ع", 200) }, Invalid{}},
-		"one working day":    {func(in *Organisation) { in.WorkingDays = []int{6} }, Invalid{}},
-		"UTC":                {func(in *Organisation) { in.TimeZone = "UTC" }, Invalid{}},
-		"empty":              {func(in *Organisation) { *in = Organisation{} }, Invalid{"organisation": "required", "department": "required", "time_zone": "required", "working_days": "required"}},
-		"only spaces":        {func(in *Organisation) { in.Name = " \t " }, Invalid{"organisation": "required"}},
-		"a line break":       {func(in *Organisation) { in.Department = "Back\nend" }, Invalid{"department": "invalid"}},
-		"a zero byte":        {func(in *Organisation) { in.Department = "Back\x00end" }, Invalid{"department": "invalid"}},
-		"no such zone":       {func(in *Organisation) { in.TimeZone = "Africa/Atlantis" }, Invalid{"time_zone": "invalid"}},
-		"the server's zone":  {func(in *Organisation) { in.TimeZone = "Local" }, Invalid{"time_zone": "invalid"}},
-		"a path as a zone":   {func(in *Organisation) { in.TimeZone = "../../etc/passwd" }, Invalid{"time_zone": "invalid"}},
-		"day 7":              {func(in *Organisation) { in.WorkingDays = []int{1, 7} }, Invalid{"working_days": "invalid"}},
-		"day -1":             {func(in *Organisation) { in.WorkingDays = []int{-1, 2} }, Invalid{"working_days": "invalid"}},
-		"a day twice":        {func(in *Organisation) { in.WorkingDays = []int{1, 2, 1} }, Invalid{"working_days": "invalid"}},
+		"good":               {func(*Organisation) {}, input.Invalid{}},
+		"200 Arabic letters": {func(in *Organisation) { in.Department = strings.Repeat("ع", 200) }, input.Invalid{}},
+		"one working day":    {func(in *Organisation) { in.WorkingDays = []int{6} }, input.Invalid{}},
+		"UTC":                {func(in *Organisation) { in.TimeZone = "UTC" }, input.Invalid{}},
+		"empty":              {func(in *Organisation) { *in = Organisation{} }, input.Invalid{"organisation": "required", "department": "required", "time_zone": "required", "working_days": "required"}},
+		"only spaces":        {func(in *Organisation) { in.Name = " \t " }, input.Invalid{"organisation": "required"}},
+		"a line break":       {func(in *Organisation) { in.Department = "Back\nend" }, input.Invalid{"department": "invalid"}},
+		"a zero byte":        {func(in *Organisation) { in.Department = "Back\x00end" }, input.Invalid{"department": "invalid"}},
+		"no such zone":       {func(in *Organisation) { in.TimeZone = "Africa/Atlantis" }, input.Invalid{"time_zone": "invalid"}},
+		"the server's zone":  {func(in *Organisation) { in.TimeZone = "Local" }, input.Invalid{"time_zone": "invalid"}},
+		"a path as a zone":   {func(in *Organisation) { in.TimeZone = "../../etc/passwd" }, input.Invalid{"time_zone": "invalid"}},
+		"day 7":              {func(in *Organisation) { in.WorkingDays = []int{1, 7} }, input.Invalid{"working_days": "invalid"}},
+		"day -1":             {func(in *Organisation) { in.WorkingDays = []int{-1, 2} }, input.Invalid{"working_days": "invalid"}},
+		"a day twice":        {func(in *Organisation) { in.WorkingDays = []int{1, 2, 1} }, input.Invalid{"working_days": "invalid"}},
 	} {
 		in := organisation()
 		tc.change(&in)
