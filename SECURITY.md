@@ -115,7 +115,7 @@ The schema is in `internal/database/migrations/`, described in `db/SCHEMA.md`. C
 
 | Control | Status |
 | --- | --- |
-| Passwords hashed with Argon2id; server-side sessions; secure cookies; CSRF protection; rate limits on sign-in. | Designed |
+| Passwords hashed with Argon2id; server-side sessions; secure cookies; CSRF protection; rate limits on sign-in. | Built and tested |
 | Session, invitation and password-reset tokens are stored only as SHA-256 hashes, so a stolen database gives no working sign-in. | Schema built; application designed |
 | A local administrator login always remains when single sign-on is configured, so an identity-provider outage does not lock the customer out. | Designed |
 | Authorisation by role and scope at every service and query boundary, including exports and live updates. An intern sees only their own records; a system administrator sees no evidence. | Designed |
@@ -155,7 +155,7 @@ These are deliberate, and we state them so that nobody relies on a promise the s
 
 The software is self-hosted. The customer who runs it is responsible for the deployment, including:
 
-- TLS in front of the server, normally through a reverse proxy
+- TLS in front of the server, normally through a reverse proxy, which must be the only way to reach it and be listed in `MILE_TRUSTED_PROXIES`
 - the database server: access control, network exposure, patching and disk encryption
 - keeping a spare copy of the master key together with the private backup key, offline and away from the backups and the server: a full restore needs both
 - backups: where they are stored, more than one copy, and how long copies are kept

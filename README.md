@@ -18,7 +18,7 @@ This repository is the whole Community edition, and every file in it is MIT-lice
 | `internal/config/` | MIT | Validated environment configuration (`MILE_*` only), timeout bounds, and `_FILE` secret loading. |
 | `internal/api/` | MIT | HTTP server, graceful drain lifecycle, security headers, request limits, and RFC 9457 Problem Details. |
 | `internal/observability/` | MIT | Structured JSON logging (`log/slog`) and instance-scoped Prometheus metrics (`mile_*`). |
-| `internal/auth/` | MIT | Password hashes (Argon2id) and one-time tokens. Sign-in itself comes later in Phase 3. |
+| `internal/auth/` | MIT | Signing in: password hashes (Argon2id), one-time tokens, sessions, and limits on wrong attempts. |
 | `internal/authz/` | MIT | Who may do what: the code form of the permissions matrix in `docs/permissions.md`. |
 | `internal/setup/` | MIT | First-run setup: creates the first administrator, then the organisation and its department, each once. |
 | `internal/database/` | MIT | PostgreSQL connection pool, the start-up checks of the role and schema version, the migration runner behind `mile migrate`, and transactions with retry. The SQL migrations are embedded in the binary from `internal/database/migrations/`. |
@@ -38,7 +38,7 @@ The Enterprise edition is not in this repository. It is built in a private repos
 | **Phase 0** | Repository foundation, licensing boundaries, ADRs, CI, and strict config loader | Realigned with plan v4.1 and merged; owner's open items in `docs/gates/phase-0.md` |
 | **Phase 1** | HTTP runtime (`mile serve`), graceful drain, RFC 9457 errors, `/healthz`, `/readyz`, `/metrics`, Prometheus/Grafana baseline, container image | Re-verified in CI: container smoke test and tests with no network; gate evidence in `docs/gates/phase-1.md` |
 | **Phase 2** | PostgreSQL persistence: schema, database roles, append-only protection, migrations, and SQLc adapters | Merged and tested in CI on PostgreSQL 16 to 19; gate evidence in `docs/gates/phase-2.md` |
-| **Phase 3** | Authentication (Argon2id, sessions, CSRF, basic OIDC), roles and permissions, and first-run setup | In progress: permissions, password hashing and first-run setup are built; sign-in is next |
+| **Phase 3** | Authentication (Argon2id, sessions, CSRF, basic OIDC), roles and permissions, and first-run setup | In progress: permissions, first-run setup and sign-in are built, through the API; accounts and invitations are next |
 | **Phase 4** | First usable workflow slice: the board, task versioning (`409`), and reason prompts on backward moves (`428`) | Planned |
 | **Phase 5** | Background work inside the server process: a PostgreSQL-backed job queue, scheduler, and notification outbox | Planned |
 | **Phase 6–10** | HR review experience, retention and backup, Community release, Enterprise edition, release automation | Planned |
@@ -136,6 +136,20 @@ Replace `ADMIN` and `DBHOST` with your server's administrator and host name; `DB
 
 The image listens on every interface of the container, so the metrics token is required; without it the container refuses to start and says how to fix it. `-p 127.0.0.1:8000:8000` keeps the port on this machine. Stop it with `docker stop -t 15` so it can finish draining. `make container-smoke` builds the image and runs the same smoke test as CI, which does all of the above against a throwaway PostgreSQL. See `docs/operations/monitoring.md` for details.
 
+### Behind a Reverse Proxy
+
+In production a reverse proxy gives MILE its HTTPS. Two settings belong together:
+
+1. **Tell MILE which address is the proxy.** MILE sees every request come from the proxy, which reports the person's own address in the `X-Forwarded-For` header. Anyone can send that header, so MILE believes it only from the addresses in `MILE_TRUSTED_PROXIES`, for example `10.0.0.5` or `10.42.0.0/16`. List only proxies, never a range with ordinary computers in it. Without the setting MILE works, but every sign-in is recorded with the proxy's address, and the limits on wrong passwords treat everyone as one person.
+2. **Let only the proxy reach MILE.** The list does not block anyone. Keep MILE on `127.0.0.1` when the proxy is on the same machine; otherwise use a private Docker network, a Kubernetes `ClusterIP` service with a NetworkPolicy, or a firewall rule. Someone who goes around the proxy sends their password unencrypted.
+
+The proxy must pass the original host name on and add the client's address. For nginx:
+
+```nginx
+proxy_set_header Host $host;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+```
+
 ### First-run Setup
 
 A new installation has no accounts and no organisation. They are created in two steps, each of which happens once:
@@ -143,7 +157,7 @@ A new installation has no accounts and no organisation. They are created in two 
 1. **The first account.** Whoever knows the setup secret enters it with their name, email and password, and becomes the system administrator.
 2. **The organisation.** At the first sign-in MILE asks for the organisation, its one department, the time zone and the working days, and opens nothing else until it has them. The administrator also becomes the HR and department administrator of that department.
 
-Step 2 and the screens for both steps arrive with sign-in, later in Phase 3. Until then, send step 1 yourself:
+The screens for both steps come later in Phase 3. Until then, send the forms yourself:
 
 ```bash
 cat > setup.json <<'JSON'
@@ -159,6 +173,21 @@ rm setup.json   # it holds a password
 ```
 
 The answer is `204` when the account exists, `403` for a wrong setup secret, `409` when there already is a first administrator, and `422` with the name of each field that cannot be used. The setup secret has no use afterwards; delete its file and remove its two lines from the command above.
+
+Then sign in and create the organisation. Working days count from Sunday, `0`, to Saturday, `6`:
+
+```bash
+echo '{"email": "mona@example.org", "password": "at least 12 characters"}' > signin.json
+curl -i -c cookies.txt -H "Content-Type: application/json" --data-binary @signin.json http://127.0.0.1:8000/api/v1/session
+rm signin.json
+
+curl -i -b cookies.txt -H "Content-Type: application/json" http://127.0.0.1:8000/api/v1/setup/organisation \
+  --data-binary '{"organisation": "Acme", "department": "Engineering", "time_zone": "Africa/Cairo", "working_days": [0, 1, 2, 3, 4]}'
+curl -b cookies.txt http://127.0.0.1:8000/api/v1/session              # who is signed in
+curl -b cookies.txt -X DELETE http://127.0.0.1:8000/api/v1/session    # sign out
+```
+
+With `MILE_ENV=production` the session cookie works over HTTPS only, so use the address of your reverse proxy there. A session lasts 12 hours. After 10 wrong passwords for one account from one address, MILE refuses more for up to 15 minutes; there are higher limits for one address and for one account.
 
 MILE never generates or logs a setup secret, because a log can be read by more people than should own the installation. Without `MILE_SETUP_SECRET` the server still starts, logs a warning, and refuses to create the first account.
 
@@ -194,6 +223,7 @@ Secret-capable settings support `*_FILE` variants (up to 64 KiB, trailing `\r\n`
 | `MILE_LICENSE_FILE` | No *(is a path)* | `/etc/mile/mile_enterprise.lic` | Path to the Enterprise `.lic` file (verified in Phase 9). |
 | `MILE_METRICS_TOKEN` | Yes | *(empty)* | Bearer token protecting `/metrics`. Must be `>= 32` non-whitespace characters when `MILE_ENV=production` or when `MILE_HTTP_ADDR` binds beyond loopback. |
 | `MILE_SETUP_SECRET` | Yes | *(empty)* | Protects first-run setup: whoever sends it becomes the first administrator. At least 32 non-whitespace characters (`openssl rand -hex 32`). Without it the first account cannot be created; afterwards it does nothing. |
+| `MILE_TRUSTED_PROXIES` | Yes | *(empty)* | Addresses or ranges of your reverse proxies, separated by commas. Only they are believed about a person's address (see "Behind a Reverse Proxy"). |
 | `MILE_HTTP_READ_TIMEOUT_SEC` | Yes | `10` | Maximum duration (seconds) for reading an entire request. |
 | `MILE_HTTP_READ_HEADER_TIMEOUT_SEC` | Yes | `5` | Maximum duration (seconds) allowed to read request headers. |
 | `MILE_HTTP_WRITE_TIMEOUT_SEC` | Yes | `15` | Maximum duration (seconds) before timing out writes of the response. |

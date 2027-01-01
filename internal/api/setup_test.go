@@ -12,21 +12,30 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/authz"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/setup"
 )
 
 type fakeSetup struct {
-	done, secretless bool
-	err              error
-	secret           string
-	in               setup.Administrator
-	calls            int
+	done, secretless, organised bool
+	organisation                setup.Organisation
+	caller                      authz.Caller
+	err                         error
+	secret                      string
+	in                          setup.Administrator
+	calls                       int
 }
 
 func (f *fakeSetup) NeedsAdministrator(context.Context) (bool, error) { return !f.done, f.err }
 func (f *fakeSetup) SecretConfigured() bool                           { return !f.secretless }
 func (f *fakeSetup) CreateAdministrator(_ context.Context, secret string, in setup.Administrator) error {
 	f.secret, f.in, f.calls = secret, in, f.calls+1
+	return f.err
+}
+
+func (f *fakeSetup) NeedsOrganisation(context.Context) (bool, error) { return !f.organised, nil }
+func (f *fakeSetup) CreateOrganisation(_ context.Context, caller authz.Caller, in setup.Organisation) error {
+	f.caller, f.organisation, f.calls = caller, in, f.calls+1
 	return f.err
 }
 
@@ -54,6 +63,7 @@ func TestSetupStatus(t *testing.T) {
 	} {
 		options := testOptions(&bytes.Buffer{})
 		options.Setup = &tc.service
+		options.Sessions = &fakeSessions{}
 		rr := httptest.NewRecorder()
 		New(options).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/v1/setup", nil))
 		if got := strings.TrimSpace(rr.Body.String()); rr.Code != http.StatusOK || got != tc.want {
@@ -80,6 +90,7 @@ func TestSetupAnswers(t *testing.T) {
 			service := &fakeSetup{err: tc.err}
 			options := testOptions(&logs)
 			options.Setup = service
+			options.Sessions = &fakeSessions{}
 			rr := postSetup(New(options), setupBody, nil)
 			if rr.Code != tc.status {
 				t.Fatalf("status %d; want %d: %s", rr.Code, tc.status, rr.Body)
@@ -129,6 +140,7 @@ func TestSetupRefusesBadRequests(t *testing.T) {
 		service := &fakeSetup{}
 		options := testOptions(&bytes.Buffer{})
 		options.Setup = service
+		options.Sessions = &fakeSessions{}
 		rr := postSetup(New(options), tc.body, tc.headers)
 		if rr.Code != tc.status || service.calls != 0 {
 			t.Errorf("%s: status %d, %d calls; want %d and none", tc.name, rr.Code, service.calls, tc.status)
@@ -139,6 +151,7 @@ func TestSetupRefusesBadRequests(t *testing.T) {
 func TestSetupMethodsAndSameSite(t *testing.T) {
 	options := testOptions(&bytes.Buffer{})
 	options.Setup = &fakeSetup{}
+	options.Sessions = &fakeSessions{}
 	app := New(options)
 	rr := httptest.NewRecorder()
 	app.ServeHTTP(rr, httptest.NewRequest(http.MethodDelete, "/api/v1/setup", nil))
@@ -147,5 +160,61 @@ func TestSetupMethodsAndSameSite(t *testing.T) {
 	}
 	if rr := postSetup(app, setupBody, map[string]string{"Sec-Fetch-Site": "same-origin", "Content-Type": "application/json; charset=utf-8"}); rr.Code != http.StatusNoContent {
 		t.Errorf("our own page: status %d; want 204", rr.Code)
+	}
+}
+
+func TestWrongSetupSecretsAreLimited(t *testing.T) {
+	service := &fakeSetup{err: setup.ErrWrongSecret}
+	options := testOptions(&bytes.Buffer{})
+	options.Setup, options.Sessions = service, &fakeSessions{}
+	app := New(options)
+	for range 10 {
+		if rr := postSetup(app, setupBody, nil); rr.Code != http.StatusForbidden {
+			t.Fatalf("status %d; want 403", rr.Code)
+		}
+	}
+	rr := postSetup(app, setupBody, nil)
+	if rr.Code != http.StatusTooManyRequests || rr.Header().Get("Retry-After") == "" || service.calls != 10 {
+		t.Errorf("status %d, Retry-After %q, %d calls; want 429 before the service is asked", rr.Code, rr.Header().Get("Retry-After"), service.calls)
+	}
+}
+
+func TestCreateOrganisationRoute(t *testing.T) {
+	const body = `{"organisation": "Acme", "department": "Backend", "time_zone": "Africa/Cairo", "working_days": [0, 1]}`
+	for _, tc := range []struct {
+		name     string
+		signedIn bool
+		err      error
+		status   int
+	}{
+		{"done", true, nil, http.StatusNoContent},
+		{"not signed in", false, nil, http.StatusUnauthorized},
+		{"not the system administrator", true, authz.ErrForbidden, http.StatusForbidden},
+		{"already there", true, setup.ErrDone, http.StatusConflict},
+		{"invalid", true, setup.Invalid{"time_zone": "invalid"}, http.StatusUnprocessableEntity},
+		{"a database error", true, errors.New("private database detail"), http.StatusInternalServerError},
+	} {
+		service := &fakeSetup{err: tc.err}
+		options := testOptions(&bytes.Buffer{})
+		options.Setup, options.Sessions = service, &fakeSessions{}
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/setup/organisation", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if tc.signedIn {
+			r.AddCookie(&http.Cookie{Name: "mile_session", Value: "good"})
+		}
+		rr := httptest.NewRecorder()
+		New(options).ServeHTTP(rr, r)
+		if rr.Code != tc.status || strings.Contains(rr.Body.String(), "private") {
+			t.Errorf("%s: status %d, body %s; want %d", tc.name, rr.Code, rr.Body, tc.status)
+		}
+		if !tc.signedIn {
+			if service.calls != 0 {
+				t.Errorf("%s: the service was asked", tc.name)
+			}
+			continue
+		}
+		if service.caller.ID != testPerson.Caller.ID || service.organisation.Name != "Acme" || service.organisation.TimeZone != "Africa/Cairo" || len(service.organisation.WorkingDays) != 2 {
+			t.Errorf("%s: the service received %+v, %+v", tc.name, service.caller, service.organisation)
+		}
 	}
 }

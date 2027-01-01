@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -32,7 +33,9 @@ type Config struct {
 	LicenseFile           string
 	MetricsToken          string
 	// SetupSecret protects first-run setup. Afterwards it does nothing.
-	SetupSecret       string
+	SetupSecret string
+	// TrustedProxies are the reverse proxies in front of MILE.
+	TrustedProxies    []netip.Prefix
 	ReadTimeout       time.Duration
 	ReadHeaderTimeout time.Duration
 	WriteTimeout      time.Duration
@@ -67,6 +70,7 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	c.LogLevel = logLevel(read("INFO", "MILE_LOG_LEVEL"), &problems)
 	c.DatabaseAllowInsecure = allowInsecure(read("false", allowInsecureSetting), &problems)
+	c.TrustedProxies = trustedProxies(read("", "MILE_TRUSTED_PROXIES"), &problems)
 	if maxConns, err := strconv.ParseInt(read("10", "MILE_DATABASE_MAX_CONNS"), 10, 32); err == nil {
 		c.DatabaseMaxConns = int32(maxConns)
 	} else {
@@ -103,6 +107,32 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+// trustedProxies reads a comma-separated list of addresses and ranges.
+func trustedProxies(list string, problems *[]error) []netip.Prefix {
+	var proxies []netip.Prefix
+	for item := range strings.SplitSeq(list, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(item)
+		if err != nil {
+			var address netip.Addr
+			if address, err = netip.ParseAddr(item); err == nil {
+				address = address.Unmap()
+				prefix, err = address.Prefix(address.BitLen())
+			}
+		}
+		// A range of every address would believe the header from anyone.
+		if err != nil || prefix.Bits() == 0 {
+			*problems = append(*problems, errors.New("MILE_TRUSTED_PROXIES must be a comma-separated list of addresses or ranges, such as 10.0.0.5 or 10.42.0.0/16, and not every address"))
+			return nil
+		}
+		proxies = append(proxies, prefix.Masked())
+	}
+	return proxies
 }
 
 // Validate also protects callers that construct Config without Load.

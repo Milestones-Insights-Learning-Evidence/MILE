@@ -221,3 +221,16 @@ PR #8 merged as `71db47f`.
 | Requests from other sites | Refused with 403 for every request that changes something, from what the browser reports (`Sec-Fetch-Site`, `Origin`). No signing secret is needed, so ADR-08 no longer lists one. |
 | API errors | A `422` answer names each field that cannot be used, with a fixed code that the interface will translate. |
 | Tests | `internal/dbtest` creates the throwaway databases for every package. `make test-db`, CI and the container smoke test cover setup. |
+
+---
+
+## Sign-in - 2026-12-31
+
+| Change | Detail |
+| --- | --- |
+| Sign-in and sessions | `POST`, `GET` and `DELETE /api/v1/session` sign in, show who is signed in with their roles, and sign out. A session is a random token in a cookie that no script can read; the database holds its hash. It lasts 12 hours, and ends at once when the account is deactivated. |
+| Setup, second step | `POST /api/v1/setup/organisation`, for the signed-in system administrator. `GET /api/v1/session` says when it is still needed. |
+| Limits | Wrong passwords are limited to 10 in 15 minutes for one account from one address, 50 from one address and 100 for one account; wrong setup secrets to 10 from one address. The counts are in memory. |
+| `MILE_TRUSTED_PROXIES` | New setting (TM-10). MILE believes the `X-Forwarded-For` header only from the reverse proxies listed there. |
+| Audit | Each sign-in and sign-out is recorded with its address. A failed one for an unknown account records nothing that was typed (DEC71). |
+| Tests | `internal/dbtest/migrated` opens a throwaway database at the newest schema. |

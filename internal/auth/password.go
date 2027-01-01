@@ -1,5 +1,5 @@
-// Package auth holds the parts of signing in that need no database: password
-// hashes and one-time tokens.
+// Package auth signs people in: password hashes, one-time tokens, sessions, and
+// limits on wrong attempts.
 package auth
 
 import (

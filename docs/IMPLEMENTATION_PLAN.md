@@ -29,7 +29,7 @@ Do not silently resolve conflicts by mixing incompatible requirements. Record th
 | Phase 0, foundation | Merged 11 December 2026; CI passes. The comparison with decisions workbook v9 remains (`docs/gates/phase-0.md`). | Finish the comparison. |
 | Phase 1, HTTP runtime | Re-verified and merged 16 December 2026; CI passes (`docs/gates/phase-1.md`). | None. |
 | Phase 2, persistence | Merged 26 December 2026 (PRs #5 and #6); CI passes (`docs/gates/phase-2.md`). | None. |
-| Phase 3, sign-in and setup | Started. The permissions matrix is agreed (`docs/permissions.md`), and `internal/authz` decides access from it. Migration `0008` holds roles, sessions and sign-in links, and `internal/auth` hashes passwords and makes tokens. `internal/setup` creates the first administrator, then the organisation. | Sign-in and sessions, and with them the organisation form at the first sign-in. |
+| Phase 3, sign-in and setup | Started. The permissions matrix is agreed (`docs/permissions.md`), and `internal/authz` decides access from it. Migration `0008` holds roles, sessions and sign-in links, and `internal/auth` hashes passwords and makes tokens. `internal/setup` creates the first administrator, then the organisation. People can sign in and out through the API. | Accounts: invitations, reset links, deactivation and roles. |
 | Phases 4 to 10 | Not started. | |
 | Validation track | Not started. It was due to start with Phase 2. | Start with Phase 3. |
 
@@ -183,7 +183,7 @@ Retention cannot be switched off and is always finite (DEC22, DEC62). The clock 
 | Mentor or administrator account | | Erased 12 months after deactivation. Records they wrote stay with the person they are about, with the author link emptied (DEC61, DEC62). |
 | Aggregates | Community stores none. Cohort baselines are computed when shown, under small-group rules (D10, DEC63). | The Enterprise cohort comparison adds its own aggregate table: only approved aggregates, with small groups suppressed or combined. |
 | Job payloads, outbox, notifications, idempotency keys | Identifiers and codes only (DEC64). Idempotency keys 24 hours. | Delivered messages and finished jobs 7 days, failed ones 30. In-app notifications 90 days, or sooner with their record. Retries must not recreate erased information. |
-| Sessions, invitation and reset links | Stored as hashes (DEC65). The IP address on sessions and sign-in audit entries only (DEC71). | Sessions removed within 24 hours of expiry. Invitations 7 days, reset links 24 hours. |
+| Sessions, invitation and reset links | Stored as hashes (DEC65). The IP address on sessions and sign-in audit entries only (DEC71). | Sessions removed within 24 hours of expiry (until the Phase 5 scheduler exists: at the next sign-in). Invitations 7 days, reset links 24 hours. |
 | Logs | Record identifiers, never names, emails or typed text (DEC64). Written to the server's output. | Kept or dropped by the operator's log system. |
 | Audit log | Restricted to administrators; identifiers and codes | Expires after 12 months in Community; longer and configurable in Enterprise (DEC57). |
 | Settings change log, erasure log | Written by the database. No secret values; identifiers and times only. | Kept for the life of the installation (DEC60, DEC62). |

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -25,9 +26,15 @@ type Options struct {
 	// Ready reports whether the database answers. Nil means readiness covers
 	// the HTTP runtime only, as in tests that run without a database.
 	Ready func(context.Context) error
-	// Setup is first-run setup. Nil leaves its route out, as in tests that run
-	// without a database.
-	Setup SetupService
+	// Setup is first-run setup, and Sessions signs people in. Nil leaves their
+	// routes out, as in tests that run without a database.
+	Setup    SetupService
+	Sessions SessionService
+	// SecureCookies is true when browsers reach MILE over HTTPS.
+	SecureCookies bool
+	// TrustedProxies are the reverse proxies whose word on the client's address
+	// is believed.
+	TrustedProxies []netip.Prefix
 }
 
 // readyTimeout bounds the readiness check, so a database that hangs makes
@@ -70,8 +77,11 @@ func New(options Options) *App {
 		writeJSON(w, r, map[string]string{"status": "ready", "scope": "database"})
 	}))
 	mux.HandleFunc("/metrics", getOnly(authorizeMetrics(options.MetricsToken, options.Metrics.Handler())))
-	if options.Setup != nil {
-		setupRoutes(mux, options.Setup, options.Logger)
+	if options.Setup != nil && options.Sessions != nil {
+		from := &clients{proxies: options.TrustedProxies, logger: options.Logger}
+		s := &sessions{service: options.Sessions, setup: options.Setup, clients: from, logger: options.Logger, secure: options.SecureCookies}
+		s.routes(mux)
+		setupRoutes(mux, options.Setup, s)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusNotFound, "No route matches this request.")

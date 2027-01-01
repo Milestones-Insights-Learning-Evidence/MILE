@@ -83,7 +83,7 @@ func cleanName(name, field string, invalid Invalid) string {
 // cleanEmail accepts a plain address and stores it in lower case, so one person
 // cannot have two accounts that differ only in capitals.
 func cleanEmail(email, field string, invalid Invalid) string {
-	email = strings.ToLower(strings.TrimSpace(email))
+	email = auth.NormaliseEmail(email)
 	parsed, err := mail.ParseAddress(email)
 	switch {
 	case email == "":

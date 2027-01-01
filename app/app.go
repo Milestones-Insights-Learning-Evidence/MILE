@@ -17,6 +17,7 @@ import (
 
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/extension"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/api"
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/auth"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/config"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/database"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/observability"
@@ -126,6 +127,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, options O
 		Extension:    bridge,
 		Ready:        db.Ping,
 		Setup:        firstRun,
+		Sessions:     auth.NewSessions(db),
+		// Outside production MILE is often tried without HTTPS.
+		SecureCookies:  cfg.Env == "production",
+		TrustedProxies: cfg.TrustedProxies,
 	})
 	if err != nil {
 		return err

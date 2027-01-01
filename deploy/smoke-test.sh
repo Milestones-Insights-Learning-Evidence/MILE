@@ -13,7 +13,8 @@
 #      its database pool series, and the HEALTHCHECK. While PostgreSQL is paused /readyz turns
 #      503, and after it resumes 200 again.
 #   6. The first account: refused with a wrong secret and from another site, done once with the
-#      right one, and refused after that.
+#      right one, and refused after that. Then that person signs in, creates the organisation and
+#      signs out, and the session has the client's address as a trusted proxy reported it.
 #   7. SIGTERM gives a clean, drained shutdown.
 #   8. No role password, metrics token, setup secret or administrator password appears in any
 #      container's log.
@@ -237,7 +238,8 @@ echo "refused, naming the role"
 
 echo "== serve as the application role"
 serve "$name" "$app_url_file" -p 127.0.0.1::8000 --health-interval=2s --health-start-period=2s \
-  -e MILE_SETUP_SECRET_FILE=/run/secrets/setup_secret -v "$setup_secret_file:/run/secrets/setup_secret:ro"
+  -e MILE_SETUP_SECRET_FILE=/run/secrets/setup_secret -v "$setup_secret_file:/run/secrets/setup_secret:ro" \
+  -e MILE_TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16 # this script plays the proxy, from the Docker host
 port="$(docker port "$name" 8000/tcp | head -n 1 | sed 's/.*://')"
 [ -n "$port" ] || fail "no published port"
 wait_status /readyz 200 30
@@ -288,6 +290,36 @@ code="$(setup "$setup_secret")"
 [ "$code" = 409 ] || fail "a second setup answered $code, expected 409"
 echo "wrong secret 403, another site 403, the right one 204, a second time 409"
 
+echo "== the first person signs in, creates the organisation and signs out"
+session_url="http://127.0.0.1:$port/api/v1/session"
+code="$(printf '{"email":"smoke@mile.example.org","password":"wrong-password"}' |
+  status /api/v1/session -H "Content-Type: application/json" --data-binary @-)"
+[ "$code" = 401 ] || fail "sign-in with a wrong password answered $code, expected 401"
+answer="$(printf '{"email":"smoke@mile.example.org","password":"%s"}' "$person_password" |
+  curl -s -i --max-time 15 -H "Content-Type: application/json" -H "X-Forwarded-For: 192.0.2.99, 203.0.113.7" --data-binary @- "$session_url" | tr -d '\r')"
+cookie="$(sed -n 's/^Set-Cookie: \(__Host-mile_session=[^;]*\); Path=\/; Expires=[^;]*; HttpOnly; Secure; SameSite=Lax$/\1/p' <<<"$answer")"
+[ -n "$cookie" ] || fail "sign-in gave no secure session cookie: $(head -n 1 <<<"$answer")"
+session_token="${cookie#*=}"
+session() { printf 'header = "Cookie: %s"\n' "$cookie" | curl -s --max-time 5 -K - "$session_url"; }
+case "$(session)" in
+  *'"role":"system_admin"'*'"needs_organisation":true'*) ;;
+  *) fail "the first session: $(session)" ;;
+esac
+code="$(printf '{"organisation":"Smoke","department":"Backend","time_zone":"Africa/Cairo","working_days":[0,1,2,3,4]}' |
+  status /api/v1/setup/organisation -H "Content-Type: application/json" -H "Cookie: $cookie" --data-binary @-)"
+[ "$code" = 204 ] || fail "creating the organisation answered $code, expected 204"
+case "$(session)" in
+  *'"role":"hr_admin"'*'"needs_organisation":false'* | *'"role":"department_admin"'*'"needs_organisation":false'*) ;;
+  *) fail "the session after creating the organisation: $(session)" ;;
+esac
+from="$(docker exec "$db" psql -X -tA -U postgres -d mile -c "SELECT host(ip) FROM sessions")"
+[ "$from" = 203.0.113.7 ] || fail "the session has the address '$from', expected 203.0.113.7, which the proxy reported"
+code="$(status /api/v1/session -X DELETE -H "Cookie: $cookie")"
+[ "$code" = 204 ] || fail "signing out answered $code, expected 204"
+code="$(status /api/v1/session -H "Cookie: $cookie")"
+[ "$code" = 401 ] || fail "the old cookie answered $code after signing out, expected 401"
+echo "wrong password 401, signed in, organisation created, signed out, the old cookie 401"
+
 echo "== container health check"
 for _ in $(seq 20); do
   [ "$(docker inspect -f '{{.State.Health.Status}}' "$name")" = healthy ] && break
@@ -321,11 +353,11 @@ all_logs=""
 for c in "${containers[@]}"; do
   all_logs+="$(docker logs "$c" 2>&1 || true)"$'\n'
 done
-for secret in "$token" "$setup_secret" "$person_password" "$admin_password" "$migrator_password" "$app_password" "$retention_password" "$backup_password"; do
+for secret in "$token" "$session_token" "$setup_secret" "$person_password" "$admin_password" "$migrator_password" "$app_password" "$retention_password" "$backup_password"; do
   case "$all_logs" in
     *"$secret"*) fail "a secret appears in a container log (check the logs of ${containers[*]})" ;;
   esac
 done
-echo "absent: the metrics token, the setup secret, the administrator's password and all five database passwords"
+echo "absent: the metrics token, the setup secret, the session token, the administrator's password and all five database passwords"
 
 echo "OK: container smoke test passed for $image"
