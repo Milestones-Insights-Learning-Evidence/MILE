@@ -29,7 +29,7 @@ Do not silently resolve conflicts by mixing incompatible requirements. Record th
 | Phase 0, foundation | Merged 11 December 2026; CI passes. The comparison with decisions workbook v9 remains (`docs/gates/phase-0.md`). | Finish the comparison. |
 | Phase 1, HTTP runtime | Re-verified and merged 16 December 2026; CI passes (`docs/gates/phase-1.md`). | None. |
 | Phase 2, persistence | Merged 26 December 2026 (PRs #5 and #6); CI passes (`docs/gates/phase-2.md`). | None. |
-| Phase 3, sign-in and setup | Started. The permissions matrix is agreed (`docs/permissions.md`), and `internal/authz` decides access from it. Migration `0008` holds roles, sessions and sign-in links, and `internal/auth` hashes passwords and makes tokens. `internal/setup` creates the first administrator, then the organisation. People can sign in and out through the API. `internal/people` creates cohorts and invites interns, mentors and administrators with a one-time link. | Accounts: reset links, deactivation, roles and mentors. Then sending links by email, the recovery command, OIDC and the screens. |
+| Phase 3, sign-in and setup | Started. The permissions matrix is agreed (`docs/permissions.md`), and `internal/authz` decides access from it. Migration `0008` holds roles, sessions and sign-in links, and `internal/auth` hashes passwords and makes tokens. `internal/setup` creates the first administrator, then the organisation. People can sign in and out through the API. `internal/people` creates cohorts and invites interns, mentors and administrators with a one-time link. A forgotten password is reset with a link, and everyone can change their own. | Accounts: deactivation, roles, names and mentors. Then sending links by email, the recovery command, OIDC and the screens. |
 | Phases 4 to 10 | Not started. | |
 | Validation track | Not started. It was due to start with Phase 2. | Start with Phase 3. |
 
@@ -325,7 +325,7 @@ ADR-08 holds the inventory and the rules. Keep it current: every new secret is a
 - Database credentials for the four roles, the master key and the other process secrets come from the environment or a `_FILE`. They are never in the database.
 - The master key, supplied by the operator, encrypts every secret stored in the database and wraps the notebook key. Once an encrypted value exists, `serve` refuses to start without it. Losing it makes encrypted settings and notebooks unreadable; the install guide says so plainly and tells the operator to keep a spare copy with the private backup key, not with the backups.
 - Mail, Slack and identity-provider secrets are never returned by the API after saving, and are left out of exports, logs, the settings change log and the support bundle.
-- Session, invitation and reset tokens are stored as hashes. Rotating the session and CSRF secrets ends sessions safely.
+- Session, invitation and reset tokens are random and stored as hashes. No session or CSRF secret exists: deleting a session's row ends it at once.
 - The backup key is kept apart from the backup folder. A restored database is fully readable only with this key and the master key, and the restore test proves both are needed and sufficient. The backup key is a public key, so the server can write backups it cannot read (ADR-08, O61).
 - The Enterprise licence signing key stays offline and never on a build server.
 

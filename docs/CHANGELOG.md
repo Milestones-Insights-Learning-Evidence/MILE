@@ -241,12 +241,24 @@ PR #9 (first-run setup) merged as `8678ec0`.
 
 ## Invitations - 2027-01-01
 
+PR #10 (sign-in) merged as `4356602`.
+
 | Change | Detail |
 | --- | --- |
 | Invitations | `POST /api/v1/invitations` creates an account and answers with a one-time link, valid for 7 days. It is either an intern of a cohort or someone with roles; `docs/permissions.md` decides who may invite whom. `POST /api/v1/people/{id}/invitation` replaces a lost link. The link is shown once, and its secret part follows a `#`, which browsers never send to a server, so it reaches no log. |
-| Joining | `POST /api/v1/join/invitation` says whom a link is for, and `POST /api/v1/join` sets the password. A link works once. |
+| Joining | `POST /api/v1/join/owner` says whom a link is for, and `POST /api/v1/join` sets the password. A link works once. |
 | Cohorts | `GET` and `POST /api/v1/cohorts`. An intern gets their access from a cohort, so one has to exist first. It gets the review days 30, 60 and 90. |
 | Setup gate | Every route for signed-in people answers `409` until the organisation exists, except those of setup and of the session. |
 | Migration `0009_join_and_cohort_audit` | Two audited events: `account.join` and `cohort.change`. |
 | `internal/input` | The rules for names, emails and passwords, moved out of `internal/setup` so that every form uses the same ones. |
 | Plan | Links will also be sent by email when a mail server is configured, in Phase 3 instead of Phase 5. Not built yet. |
+
+---
+
+## Passwords - 2027-01-01
+
+| Change | Detail |
+| --- | --- |
+| Forgotten password | `POST /api/v1/people/{id}/password-reset` gives an administrator a link for the person, valid for 24 hours. `POST /api/v1/reset/owner` says whom it is for, and `POST /api/v1/reset` sets the new password. That ends all of the person's sessions. |
+| Own password | `PUT /api/v1/session/password`, with the current one. Wrong ones count towards the limits of signing in. Every session and unused link of the person ends, and this browser gets a new session. |
+| PM-9, agreed 2 January 2027 | No one makes a reset link for their own account. |

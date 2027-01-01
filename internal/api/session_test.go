@@ -28,6 +28,15 @@ type fakeSessions struct {
 	previous        string
 	client          auth.Client
 	signedOut       int
+	current, next   string
+}
+
+func (f *fakeSessions) ChangePassword(ctx context.Context, session auth.Session, current, next string, client auth.Client) (string, time.Time, error) {
+	if _, limited := ctx.Deadline(); !limited || session.ID != testPerson.ID {
+		return "", time.Time{}, errors.New("no time limit, or another person")
+	}
+	f.current, f.next, f.client = current, next, client
+	return "fresh", time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC), f.err
 }
 
 func (f *fakeSessions) SignIn(_ context.Context, email, password string, client auth.Client, previous string) (string, time.Time, error) {
@@ -259,5 +268,47 @@ func TestSignInRefusesOtherSitesAndUnknownFields(t *testing.T) {
 	var p problem
 	if err := json.Unmarshal(rr.Body.Bytes(), &p); err != nil || rr.Code != http.StatusBadRequest || service.email != "" {
 		t.Errorf("an unknown field: status %d, err %v", rr.Code, err)
+	}
+}
+
+func TestChangePasswordAnswers(t *testing.T) {
+	const good = `{"current_password": "the-old-password", "new_password": "the-new-password"}`
+	for _, tc := range []struct {
+		name, body, cookie string
+		err                error
+		unorganised        bool
+		status             int
+		answer             string
+	}{
+		{"right", good, "good", nil, false, http.StatusNoContent, ""},
+		{"wrong", good, "good", auth.ErrWrongCredentials, false, http.StatusUnprocessableEntity, `"errors":{"current_password":"invalid"}`},
+		{"short", `{"current_password": "the-old-password", "new_password": "short"}`, "good", nil, false, http.StatusUnprocessableEntity, `"errors":{"new_password":"too_short"}`},
+		{"empty", `{}`, "good", nil, false, http.StatusUnprocessableEntity, `"errors":{"current_password":"required","new_password":"required"}`},
+		{"too many", good, "good", auth.TooManyAttempts{Wait: time.Minute}, false, http.StatusTooManyRequests, "Try again later"},
+		{"too busy", good, "good", context.DeadlineExceeded, false, http.StatusServiceUnavailable, "busy"},
+		{"a database error", good, "good", errors.New("private database detail"), false, http.StatusInternalServerError, "could not be completed"},
+		{"a stranger", good, "other", nil, false, http.StatusUnauthorized, "Sign in first"},
+		{"before the organisation", good, "good", nil, true, http.StatusConflict, "organisation first"},
+	} {
+		var logs bytes.Buffer
+		service := &fakeSessions{err: tc.err}
+		options := testOptions(&logs)
+		options.Setup, options.Sessions = &fakeSetup{done: true, organised: !tc.unorganised}, service
+		rr := send(New(options), http.MethodPut, "/api/v1/session/password", tc.body, "mile_session="+tc.cookie)
+		if rr.Code != tc.status || !strings.Contains(rr.Body.String(), tc.answer) {
+			t.Errorf("%s: status %d, body %s; want %d, %q", tc.name, rr.Code, rr.Body, tc.status, tc.answer)
+		}
+		if got := strings.HasPrefix(rr.Header().Get("Set-Cookie"), "mile_session=fresh;"); got != (tc.status == http.StatusNoContent) {
+			t.Errorf("%s: Set-Cookie %q", tc.name, rr.Header().Get("Set-Cookie"))
+		}
+		asked := service.current == "the-old-password" && service.next == "the-new-password"
+		if want := tc.body == good && tc.cookie == "good" && !tc.unorganised; asked != want {
+			t.Errorf("%s: the service was asked: %v; want %v", tc.name, asked, want)
+		}
+		for _, private := range []string{"the-old-password", "the-new-password", "private database detail"} {
+			if strings.Contains(rr.Body.String(), private) || private != "private database detail" && strings.Contains(logs.String(), private) {
+				t.Errorf("%s: %q appears in the log or the answer", tc.name, private)
+			}
+		}
 	}
 }

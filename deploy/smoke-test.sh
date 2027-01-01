@@ -15,7 +15,8 @@
 #   6. The first account: refused with a wrong secret and from another site, done once with the
 #      right one, and refused after that. Then that person signs in, creates the organisation and
 #      a cohort, invites an intern and signs out, and the session has the client's address as a
-#      trusted proxy reported it. The intern joins with the link, once, and signs in.
+#      trusted proxy reported it. The intern joins with the link, once, signs in
+#      and changes their password.
 #   7. SIGTERM gives a clean, drained shutdown.
 #   8. No role password, metrics token, setup secret, invitation or person's password appears in any
 #      container's log.
@@ -46,6 +47,7 @@ token="$(rand_hex 32)"
 setup_secret="$(rand_hex 32)"
 person_password="$(rand_hex 16)"
 intern_password="$(rand_hex 16)"
+intern_new_password="$(rand_hex 16)"
 admin_password="$(rand_hex 16)"
 migrator_password="$(rand_hex 16)"
 app_password="$(rand_hex 16)"
@@ -338,10 +340,15 @@ code="$(join)"
 [ "$code" = 204 ] || fail "joining answered $code, expected 204"
 code="$(join)"
 [ "$code" = 404 ] || fail "using the link again answered $code, expected 404"
-code="$(printf '{"email":"intern@mile.example.org","password":"%s"}' "$intern_password" |
-  status /api/v1/session -H "Content-Type: application/json" --data-binary @-)"
-[ "$code" = 204 ] || fail "the intern's sign-in answered $code, expected 204"
-echo "joined 204, the link a second time 404, signed in 204"
+intern_cookie="$(printf '{"email":"intern@mile.example.org","password":"%s"}' "$intern_password" |
+  curl -s -i --max-time 15 -H "Content-Type: application/json" --data-binary @- "$session_url" | sed -n 's/^Set-Cookie: \([^;]*\);.*/\1/p')"
+[ -n "$intern_cookie" ] || fail "the intern could not sign in"
+code="$(printf '{"current_password":"%s","new_password":"%s"}' "$intern_password" "$intern_new_password" |
+  status /api/v1/session/password -X PUT -H "Content-Type: application/json" -H "Cookie: $intern_cookie" --data-binary @-)"
+[ "$code" = 204 ] || fail "changing the password answered $code, expected 204"
+code="$(status /api/v1/session -H "Cookie: $intern_cookie")"
+[ "$code" = 401 ] || fail "the session from before the change answered $code, expected 401"
+echo "joined 204, the link a second time 404, signed in, password changed 204, the old session 401"
 
 echo "== container health check"
 for _ in $(seq 20); do
@@ -376,7 +383,7 @@ all_logs=""
 for c in "${containers[@]}"; do
   all_logs+="$(docker logs "$c" 2>&1 || true)"$'\n'
 done
-for secret in "$token" "$session_token" "$setup_secret" "$person_password" "$intern_password" "$invitation_token" "$admin_password" "$migrator_password" "$app_password" "$retention_password" "$backup_password"; do
+for secret in "$token" "$session_token" "$setup_secret" "$person_password" "$intern_password" "$intern_new_password" "$invitation_token" "$admin_password" "$migrator_password" "$app_password" "$retention_password" "$backup_password"; do
   case "$all_logs" in
     *"$secret"*) fail "a secret appears in a container log (check the logs of ${containers[*]})" ;;
   esac

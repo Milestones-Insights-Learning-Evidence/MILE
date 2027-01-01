@@ -221,6 +221,14 @@ curl -i -H "$json" --data-binary @join.json $api/join
 rm join.json
 ```
 
+Someone who forgot their password gets a link in the same way. It works once, within 24 hours, and choosing a new password signs them out everywhere:
+
+```bash
+curl -b cookies.txt -X POST $api/people/PERSON/password-reset      # then POST to $api/reset, like join above
+```
+
+Anyone signed in changes their own password with `PUT $api/session/password` and `{"current_password": "...", "new_password": "..."}`. Every other session of theirs ends. An administrator cannot make a reset link for their own account.
+
 The roles are `mentor`, `department_admin`, `hr_admin` and `system_admin`; `docs/permissions.md` says who may give which.
 
 ---

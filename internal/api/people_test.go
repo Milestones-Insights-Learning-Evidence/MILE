@@ -52,6 +52,21 @@ func (f *fakePeople) Join(ctx context.Context, token, password string) error {
 	return f.note(authz.Caller{}, "join %s %s", token, password)
 }
 
+func (f *fakePeople) ResetPassword(_ context.Context, c authz.Caller, person authz.ID) (people.Link, error) {
+	return testLink, f.note(c, "reset %s", authz.FormatID(person))
+}
+
+func (f *fakePeople) Resetting(_ context.Context, token string) (people.Person, error) {
+	return people.Person{Name: "عمر", Email: "omar@acme.test"}, f.note(authz.Caller{}, "open reset %s", token)
+}
+
+func (f *fakePeople) Reset(ctx context.Context, token, password string) error {
+	if _, limited := ctx.Deadline(); !limited {
+		return errors.New("no time limit")
+	}
+	return f.note(authz.Caller{}, "use reset %s %s", token, password)
+}
+
 func (f *fakePeople) CreateCohort(_ context.Context, c authz.Caller, in people.NewCohort) (authz.ID, error) {
 	return authz.ID{0xcc}, f.note(c, "cohort %+v", in)
 }
@@ -80,8 +95,11 @@ var peopleRequests = []struct {
 	{"GET", "/api/v1/cohorts", "", true, "Mona: cohorts", `{"cohorts":[{"id":"` + cohortID + `","department_id":"cd000000-0000-0000-0000-000000000000","name":"Spring","starts_on":"2027-02-01","ends_on":"2027-04-01"}]}`},
 	{"POST", "/api/v1/cohorts", `{"name": "Spring", "department_id": "d", "starts_on": "2027-02-01", "ends_on": "2027-04-01"}`, true,
 		"Mona: cohort {Name:Spring Department:d StartsOn:2027-02-01 EndsOn:2027-04-01}", `{"id":"` + cohortID + `"}`},
-	{"POST", "/api/v1/join/invitation", `{"token": "the-secret-token"}`, false, "a stranger: open the-secret-token", `{"name":"عمر","email":"omar@acme.test"}`},
+	{"POST", "/api/v1/join/owner", `{"token": "the-secret-token"}`, false, "a stranger: open the-secret-token", `{"name":"عمر","email":"omar@acme.test"}`},
 	{"POST", "/api/v1/join", `{"token": "the-secret-token", "password": "the-private-password"}`, false, "a stranger: join the-secret-token the-private-password", ""},
+	{"POST", "/api/v1/people/" + personID + "/password-reset", "", true, "Mona: reset " + personID, strings.Replace(linkJSON, "/join#", "/reset#", 1)},
+	{"POST", "/api/v1/reset/owner", `{"token": "the-secret-token"}`, false, "a stranger: open reset the-secret-token", `{"name":"عمر","email":"omar@acme.test"}`},
+	{"POST", "/api/v1/reset", `{"token": "the-secret-token", "password": "the-private-password"}`, false, "a stranger: use reset the-secret-token the-private-password", ""},
 }
 
 func peopleApp(logs *bytes.Buffer, service *fakePeople, organised bool) http.Handler {
@@ -149,6 +167,7 @@ func TestPeopleRefusals(t *testing.T) {
 		{authz.ErrNotFound, http.StatusNotFound, "no such record"},
 		{people.ErrBadLink, http.StatusNotFound, "Ask for a new one"},
 		{people.ErrNotWaiting, http.StatusConflict, "already joined"},
+		{people.ErrNotJoined, http.StatusConflict, "no password to reset"},
 		{context.DeadlineExceeded, http.StatusServiceUnavailable, "busy"},
 		{errors.New("private database detail"), http.StatusInternalServerError, "could not be completed"},
 	} {

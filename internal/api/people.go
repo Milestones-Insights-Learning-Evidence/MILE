@@ -19,6 +19,9 @@ type PeopleService interface {
 	InviteAgain(ctx context.Context, caller authz.Caller, person authz.ID) (people.Link, error)
 	Invited(ctx context.Context, token string) (people.Person, error)
 	Join(ctx context.Context, token, password string) error
+	ResetPassword(ctx context.Context, caller authz.Caller, person authz.ID) (people.Link, error)
+	Resetting(ctx context.Context, token string) (people.Person, error)
+	Reset(ctx context.Context, token, password string) error
 	CreateCohort(ctx context.Context, caller authz.Caller, in people.NewCohort) (authz.ID, error)
 	Cohorts(ctx context.Context, caller authz.Caller) ([]people.Cohort, error)
 }
@@ -30,7 +33,7 @@ type linkAnswer struct {
 	Expires time.Time `json:"expires_at"`
 }
 
-type invitedAnswer struct {
+type ownerAnswer struct {
 	Name  string `json:"name"`
 	Email string `json:"email"`
 }
@@ -43,7 +46,7 @@ type cohortAnswer struct {
 	EndsOn     string `json:"ends_on"`
 }
 
-type joinRequest struct {
+type choiceRequest struct {
 	Token    string `json:"token"`
 	Password string `json:"password"`
 }
@@ -53,13 +56,13 @@ func peopleRoutes(mux *http.ServeMux, service PeopleService, s *sessions, public
 	logger := s.logger
 	// A browser does not send the part after # to any server, so the token stays
 	// out of the logs of MILE and of every proxy.
-	answerLink := func(w http.ResponseWriter, r *http.Request, link people.Link, err error) {
+	answerLink := func(w http.ResponseWriter, r *http.Request, page string, link people.Link, err error) {
 		if err != nil {
 			writeRefusal(w, r, logger, err)
 			return
 		}
 		writeJSON(w, r, linkAnswer{
-			Person: authz.FormatID(link.Person), Link: publicURL + "/join#" + link.Token, Expires: link.Expires.UTC(),
+			Person: authz.FormatID(link.Person), Link: publicURL + page + "#" + link.Token, Expires: link.Expires.UTC(),
 		})
 	}
 
@@ -70,53 +73,63 @@ func peopleRoutes(mux *http.ServeMux, service PeopleService, s *sessions, public
 				return
 			}
 			link, err := service.Invite(r.Context(), session.Caller, in)
-			answerLink(w, r, link, err)
+			answerLink(w, r, "/join", link, err)
 		}),
 	}))
-	mux.HandleFunc("/api/v1/people/{id}/invitation", byMethod(map[string]http.HandlerFunc{
-		http.MethodPost: s.ready(func(w http.ResponseWriter, r *http.Request, session auth.Session) {
-			person, ok := authz.ParseID(r.PathValue("id"))
-			if !ok {
-				writeRefusal(w, r, logger, authz.ErrNotFound)
-				return
-			}
-			link, err := service.InviteAgain(r.Context(), session.Caller, person)
-			answerLink(w, r, link, err)
-		}),
-	}))
-
-	// Whoever holds a link is not signed in yet: the link is the proof.
-	mux.HandleFunc("/api/v1/join/invitation", byMethod(map[string]http.HandlerFunc{
-		http.MethodPost: func(w http.ResponseWriter, r *http.Request) {
-			var in struct {
-				Token string `json:"token"`
-			}
-			if !readJSON(w, r, &in) {
-				return
-			}
-			person, err := service.Invited(r.Context(), in.Token)
-			if err != nil {
-				writeRefusal(w, r, logger, err)
-				return
-			}
-			writeJSON(w, r, invitedAnswer{Name: person.Name, Email: person.Email})
-		},
-	}))
-	mux.HandleFunc("/api/v1/join", byMethod(map[string]http.HandlerFunc{
-		http.MethodPost: func(w http.ResponseWriter, r *http.Request) {
-			var in joinRequest
-			if !readJSON(w, r, &in) {
-				return
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), passwordTimeout)
-			defer cancel()
-			if err := service.Join(ctx, in.Token, in.Password); err != nil {
-				writeRefusal(w, r, logger, err)
-				return
-			}
-			w.WriteHeader(http.StatusNoContent)
-		},
-	}))
+	// Each kind of link has a route that makes one for a person, and two for
+	// whoever holds it. They are not signed in: the link is the proof.
+	for _, kind := range []struct {
+		issuePath, usePath, page string
+		issue                    func(context.Context, authz.Caller, authz.ID) (people.Link, error)
+		owner                    func(context.Context, string) (people.Person, error)
+		use                      func(ctx context.Context, token, password string) error
+	}{
+		{"/api/v1/people/{id}/invitation", "/api/v1/join", "/join", service.InviteAgain, service.Invited, service.Join},
+		{"/api/v1/people/{id}/password-reset", "/api/v1/reset", "/reset", service.ResetPassword, service.Resetting, service.Reset},
+	} {
+		mux.HandleFunc(kind.issuePath, byMethod(map[string]http.HandlerFunc{
+			http.MethodPost: s.ready(func(w http.ResponseWriter, r *http.Request, session auth.Session) {
+				person, ok := authz.ParseID(r.PathValue("id"))
+				if !ok {
+					writeRefusal(w, r, logger, authz.ErrNotFound)
+					return
+				}
+				link, err := kind.issue(r.Context(), session.Caller, person)
+				answerLink(w, r, kind.page, link, err)
+			}),
+		}))
+		mux.HandleFunc(kind.usePath+"/owner", byMethod(map[string]http.HandlerFunc{
+			http.MethodPost: func(w http.ResponseWriter, r *http.Request) {
+				var in struct {
+					Token string `json:"token"`
+				}
+				if !readJSON(w, r, &in) {
+					return
+				}
+				person, err := kind.owner(r.Context(), in.Token)
+				if err != nil {
+					writeRefusal(w, r, logger, err)
+					return
+				}
+				writeJSON(w, r, ownerAnswer{Name: person.Name, Email: person.Email})
+			},
+		}))
+		mux.HandleFunc(kind.usePath, byMethod(map[string]http.HandlerFunc{
+			http.MethodPost: func(w http.ResponseWriter, r *http.Request) {
+				var in choiceRequest
+				if !readJSON(w, r, &in) {
+					return
+				}
+				ctx, cancel := context.WithTimeout(r.Context(), passwordTimeout)
+				defer cancel()
+				if err := kind.use(ctx, in.Token, in.Password); err != nil {
+					writeRefusal(w, r, logger, err)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			},
+		}))
+	}
 
 	mux.HandleFunc("/api/v1/cohorts", byMethod(map[string]http.HandlerFunc{
 		http.MethodGet: s.ready(func(w http.ResponseWriter, r *http.Request, session auth.Session) {
@@ -163,6 +176,8 @@ func writeRefusal(w http.ResponseWriter, r *http.Request, logger *slog.Logger, e
 		writeProblem(w, r, http.StatusNotFound, "This link does not work: it was used, replaced or is too old. Ask for a new one.")
 	case errors.Is(err, people.ErrNotWaiting):
 		writeProblem(w, r, http.StatusConflict, "This person has already joined, or their account is deactivated.")
+	case errors.Is(err, people.ErrNotJoined):
+		writeProblem(w, r, http.StatusConflict, "This person has no password to reset: they have not joined yet, or their account is deactivated.")
 	case errors.Is(err, context.DeadlineExceeded):
 		writeBusy(w, r, logger)
 	default:

@@ -28,6 +28,9 @@ var (
 	// ErrNotWaiting means the person cannot be invited again: they have already
 	// joined, or their account is deactivated.
 	ErrNotWaiting = errors.New("the person is not waiting for an invitation")
+	// ErrNotJoined means there is no password to reset: the person has not used
+	// their invitation yet, or their account is deactivated.
+	ErrNotJoined = errors.New("the person has not joined")
 )
 
 // Service manages accounts and cohorts.
@@ -58,7 +61,7 @@ type Link struct {
 	Expires time.Time
 }
 
-// Person is whom an invitation is for.
+// Person is whom a link is for.
 type Person struct{ Name, Email string }
 
 // Invite creates an account that nobody can sign in to yet, and the link with
@@ -130,7 +133,7 @@ func (s *Service) Invite(ctx context.Context, caller authz.Caller, in Invitation
 				return err
 			}
 		}
-		link.Expires, err = issueInvitation(ctx, q, caller, link.Person, hash)
+		link.Expires, err = issue(ctx, q, caller, invitation, link.Person, hash)
 		return err
 	})
 	if err != nil {
@@ -139,43 +142,89 @@ func (s *Service) Invite(ctx context.Context, caller authz.Caller, in Invitation
 	return link, nil
 }
 
+// linkKind is what a link is for.
+type linkKind struct {
+	stored     queries.SignInLinkKind
+	permission authz.Permission
+	issued     string // the audited action of making one
+	used       string // and of using it
+	refused    error  // why this person cannot have one
+}
+
+var (
+	invitation = linkKind{queries.SignInLinkKindInvitation, authz.AccountInvite, "account.invite", "account.join", ErrNotWaiting}
+	reset      = linkKind{queries.SignInLinkKindPasswordReset, authz.AccountReset, "auth.password_reset", "auth.password_reset", ErrNotJoined}
+)
+
 // InviteAgain gives a person who has not joined yet a new link. The one before
 // stops working.
 func (s *Service) InviteAgain(ctx context.Context, caller authz.Caller, person authz.ID) (Link, error) {
+	return s.newLink(ctx, caller, person, invitation)
+}
+
+// ResetPassword gives a person who forgot their password a link to choose
+// another. The old password works until they do.
+func (s *Service) ResetPassword(ctx context.Context, caller authz.Caller, person authz.ID) (Link, error) {
+	return s.newLink(ctx, caller, person, reset)
+}
+
+func (s *Service) newLink(ctx context.Context, caller authz.Caller, person authz.ID, kind linkKind) (Link, error) {
 	token, hash := auth.NewToken()
 	link := Link{Person: person, Token: token}
 	err := s.db.InTx(ctx, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		q := queries.New(tx)
-		account, err := lockAccount(ctx, q, caller, person)
+		account, hasPassword, err := lockAccount(ctx, q, caller, person)
 		if err != nil {
 			return err
 		}
 		// Reading first: a refusal must not reveal an account the caller cannot see.
-		for _, p := range []authz.Permission{authz.AccountRead, authz.AccountInvite} {
+		for _, p := range []authz.Permission{authz.AccountRead, kind.permission} {
 			if err := authz.CheckAccount(caller, p, account); err != nil {
 				return err
 			}
 		}
-		link.Expires, err = issueInvitation(ctx, q, caller, person, hash)
+		if kind == reset && !hasPassword {
+			return ErrNotJoined
+		}
+		link.Expires, err = issue(ctx, q, caller, kind, person, hash)
 		return err
 	})
 	if err != nil {
-		return Link{}, fmt.Errorf("invite a person again: %w", err)
+		return Link{}, fmt.Errorf("make a link for a person: %w", err)
 	}
 	return link, nil
 }
 
 // Invited returns whom an invitation is for, or ErrBadLink.
 func (s *Service) Invited(ctx context.Context, token string) (Person, error) {
-	row, _, err := s.open(ctx, token)
+	return s.owner(ctx, token, invitation)
+}
+
+// Resetting returns whose password a reset link is for, or ErrBadLink.
+func (s *Service) Resetting(ctx context.Context, token string) (Person, error) {
+	return s.owner(ctx, token, reset)
+}
+
+// Join sets the password of an invited person, who can then sign in.
+func (s *Service) Join(ctx context.Context, token, password string) error {
+	return s.choosePassword(ctx, token, password, invitation)
+}
+
+// Reset sets another password and ends every session of the person, because
+// someone else may know the old one.
+func (s *Service) Reset(ctx context.Context, token, password string) error {
+	return s.choosePassword(ctx, token, password, reset)
+}
+
+func (s *Service) owner(ctx context.Context, token string, kind linkKind) (Person, error) {
+	row, _, err := s.open(ctx, token, kind)
 	return Person{Name: row.DisplayName, Email: row.Email}, err
 }
 
-// Join sets the password of an invited person, who can then sign in. The link
-// works once.
-func (s *Service) Join(ctx context.Context, token, password string) error {
+// choosePassword uses a link up.
+func (s *Service) choosePassword(ctx context.Context, token, password string, kind linkKind) error {
 	// The link comes first, so a stranger cannot make the server hash passwords.
-	row, linkHash, err := s.open(ctx, token)
+	row, linkHash, err := s.open(ctx, token, kind)
 	if err != nil {
 		return err
 	}
@@ -195,27 +244,30 @@ func (s *Service) Join(ctx context.Context, token, password string) error {
 		if err := q.SetPassword(ctx, queries.SetPasswordParams{ID: row.ID, PasswordHash: pgtype.Text{String: hash, Valid: true}}); err != nil {
 			return err
 		}
-		used, err := q.UseLink(ctx, queries.UseLinkParams{TokenHash: linkHash, Kind: queries.SignInLinkKindInvitation})
+		used, err := q.UseLink(ctx, queries.UseLinkParams{TokenHash: linkHash, Kind: kind.stored})
 		if err != nil {
 			return err
 		}
 		if used == 0 {
 			return ErrBadLink
 		}
-		return record(ctx, q, row.ID.Bytes, "account.join", "user", row.ID.Bytes)
+		if err := q.EndSessionsOf(ctx, row.ID); err != nil {
+			return err
+		}
+		return record(ctx, q, row.ID.Bytes, kind.used, "user", row.ID.Bytes)
 	})
 	if err != nil {
-		return fmt.Errorf("join: %w", err)
+		return fmt.Errorf("choose a password: %w", err)
 	}
 	return nil
 }
 
-func (s *Service) open(ctx context.Context, token string) (queries.OpenLinkRow, []byte, error) {
+func (s *Service) open(ctx context.Context, token string, kind linkKind) (queries.OpenLinkRow, []byte, error) {
 	hash, ok := auth.HashToken(token)
 	if !ok {
 		return queries.OpenLinkRow{}, nil, ErrBadLink
 	}
-	row, err := queries.New(s.db.Pool()).OpenLink(ctx, queries.OpenLinkParams{TokenHash: hash, Kind: queries.SignInLinkKindInvitation})
+	row, err := queries.New(s.db.Pool()).OpenLink(ctx, queries.OpenLinkParams{TokenHash: hash, Kind: kind.stored})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return queries.OpenLinkRow{}, nil, ErrBadLink
 	}
@@ -227,46 +279,46 @@ func (s *Service) open(ctx context.Context, token string) (queries.OpenLinkRow, 
 
 // lockAccount returns the account as authz sees it, and keeps others from
 // changing it until the transaction ends.
-func lockAccount(ctx context.Context, q *queries.Queries, caller authz.Caller, person authz.ID) (authz.Account, error) {
-	account := authz.Account{ID: person}
-	if _, err := q.LockAccount(ctx, id(person)); errors.Is(err, pgx.ErrNoRows) {
-		return account, authz.ErrNotFound
-	} else if err != nil {
-		return account, err
+func lockAccount(ctx context.Context, q *queries.Queries, caller authz.Caller, person authz.ID) (account authz.Account, hasPassword bool, err error) {
+	account.ID = person
+	hasPassword, err = q.LockAccount(ctx, id(person))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return account, false, authz.ErrNotFound
+	}
+	if err != nil {
+		return account, false, err
 	}
 	held, err := q.RolesOf(ctx, id(person))
 	if err != nil {
-		return account, err
+		return account, false, err
 	}
 	for _, r := range held {
 		account.Grants = append(account.Grants, authz.Grant{Role: authz.Role(r.Role), Department: r.DepartmentID.Bytes})
 	}
 	internships, err := q.InternshipsOf(ctx, queries.InternshipsOfParams{UserID: id(person), CallerID: id(caller.ID)})
 	if err != nil {
-		return account, err
+		return account, false, err
 	}
 	for _, i := range internships {
 		account.InternIn = append(account.InternIn, i.DepartmentID.Bytes)
 		account.NamesCaller = account.NamesCaller || i.NamesCaller
 	}
-	return account, nil
+	return account, hasPassword, nil
 }
 
-func issueInvitation(ctx context.Context, q *queries.Queries, caller authz.Caller, person authz.ID, hash []byte) (time.Time, error) {
+func issue(ctx context.Context, q *queries.Queries, caller authz.Caller, kind linkKind, person authz.ID, hash []byte) (time.Time, error) {
 	// Until the scheduler exists (Phase 5), old links go when a new one is made.
 	if err := q.DeleteExpiredLinks(ctx); err != nil {
 		return time.Time{}, err
 	}
-	expires, err := q.IssueLink(ctx, queries.IssueLinkParams{
-		Kind: queries.SignInLinkKindInvitation, TokenHash: hash, UserID: id(person), IssuedBy: id(caller.ID),
-	})
+	expires, err := q.IssueLink(ctx, queries.IssueLinkParams{Kind: kind.stored, TokenHash: hash, UserID: id(person), IssuedBy: id(caller.ID)})
 	if refusedAs(err, "23514") { // check_violation
-		return time.Time{}, ErrNotWaiting
+		return time.Time{}, kind.refused
 	}
 	if err != nil {
 		return time.Time{}, err
 	}
-	return expires.Time, record(ctx, q, caller.ID, "account.invite", "user", person)
+	return expires.Time, record(ctx, q, caller.ID, kind.issued, "user", person)
 }
 
 // readRoles checks that each role exists, is in the right place and is there once.

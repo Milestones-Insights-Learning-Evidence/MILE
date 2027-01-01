@@ -303,6 +303,7 @@ func TestAccounts(t *testing.T) {
 		{"a system administrator takes over an intern", as(SystemAdmin), gives, intern, ErrForbidden},
 		{"a department administrator takes over HR", as(DepartmentAdmin), gives, holding(HRAdmin), ErrForbidden},
 		{"HR takes over someone who also runs the system", as(HRAdmin), gives, holding(HRAdmin, SystemAdmin), ErrForbidden},
+		{"an administrator resets their own password", as(DepartmentAdmin, HRAdmin, SystemAdmin), []Permission{AccountReset}, Account{ID: me, Grants: as(DepartmentAdmin, HRAdmin, SystemAdmin).Grants}, ErrForbidden},
 		{"HR takes over an intern who is also elsewhere", as(HRAdmin), gives, Account{ID: someone, InternIn: []ID{engineering, sales}}, ErrForbidden},
 		{"a permission that is not about accounts", as(HRAdmin), []Permission{TaskRead, RoleGrantMentor}, intern, ErrForbidden},
 	} {

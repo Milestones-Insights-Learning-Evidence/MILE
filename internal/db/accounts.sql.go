@@ -37,6 +37,15 @@ func (q *Queries) DeleteExpiredLinks(ctx context.Context) error {
 	return err
 }
 
+const deleteLinkOf = `-- name: DeleteLinkOf :exec
+DELETE FROM sign_in_links WHERE user_id = $1
+`
+
+func (q *Queries) DeleteLinkOf(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteLinkOf, userID)
+	return err
+}
+
 const grantRole = `-- name: GrantRole :exec
 INSERT INTO role_events (user_id, role, department_id, action, actor_user_id) VALUES ($1, $2, $3, 'add', $4)
 `
@@ -123,15 +132,15 @@ func (q *Queries) IssueLink(ctx context.Context, arg IssueLinkParams) (pgtype.Ti
 }
 
 const lockAccount = `-- name: LockAccount :one
-SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE
+SELECT (password_hash IS NOT NULL)::boolean AS has_password FROM users WHERE id = $1 FOR NO KEY UPDATE
 `
 
 // Whoever changes an account, its roles or its link takes this lock first, so they take turns.
-func (q *Queries) LockAccount(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+func (q *Queries) LockAccount(ctx context.Context, id pgtype.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, lockAccount, id)
-	var id_2 pgtype.UUID
-	err := row.Scan(&id_2)
-	return id_2, err
+	var has_password bool
+	err := row.Scan(&has_password)
+	return has_password, err
 }
 
 const openLink = `-- name: OpenLink :one

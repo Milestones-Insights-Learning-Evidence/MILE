@@ -11,6 +11,7 @@ import (
 
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/auth"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/authz"
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/input"
 )
 
 // SessionService signs people in and out; *auth.Sessions in production.
@@ -18,6 +19,7 @@ type SessionService interface {
 	SignIn(ctx context.Context, email, password string, client auth.Client, previous string) (token string, expires time.Time, err error)
 	Authenticate(ctx context.Context, token string) (auth.Session, error)
 	SignOut(ctx context.Context, session auth.Session, client auth.Client) error
+	ChangePassword(ctx context.Context, session auth.Session, current, next string, client auth.Client) (token string, expires time.Time, err error)
 }
 
 // passwordTimeout bounds checking or setting a password, which can wait for
@@ -35,6 +37,11 @@ type sessions struct {
 type signInRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
+}
+
+type passwordRequest struct {
+	Current string `json:"current_password"`
+	New     string `json:"new_password"`
 }
 
 type sessionAnswer struct {
@@ -61,6 +68,9 @@ func (s *sessions) routes(mux *http.ServeMux) {
 		http.MethodPost:   s.signIn,
 		http.MethodGet:    s.signedIn(s.show),
 		http.MethodDelete: s.signedIn(s.signOut),
+	}))
+	mux.HandleFunc("/api/v1/session/password", byMethod(map[string]http.HandlerFunc{
+		http.MethodPut: s.ready(s.changePassword),
 	}))
 }
 
@@ -104,6 +114,41 @@ func (s *sessions) show(w http.ResponseWriter, r *http.Request, session auth.Ses
 		answer.Roles = append(answer.Roles, roleAnswer{Role: g.Role, Department: authz.FormatID(g.Department)})
 	}
 	writeJSON(w, r, answer)
+}
+
+func (s *sessions) changePassword(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	var in passwordRequest
+	if !readJSON(w, r, &in) {
+		return
+	}
+	invalid := input.Invalid{}
+	if in.Current == "" {
+		invalid["current_password"] = input.Required
+	}
+	input.Password(in.New, "new_password", invalid)
+	if len(invalid) > 0 {
+		writeInvalid(w, r, invalid)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), passwordTimeout)
+	defer cancel()
+	token, expires, err := s.service.ChangePassword(ctx, session, in.Current, in.New, s.clients.of(r))
+	var tooMany auth.TooManyAttempts
+	switch {
+	case err == nil:
+		http.SetCookie(w, s.cookie(token, expires))
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, auth.ErrWrongCredentials):
+		// Not 401, which would mean that the person is no longer signed in.
+		writeInvalid(w, r, input.Invalid{"current_password": input.Wrong})
+	case errors.As(err, &tooMany):
+		writeTooMany(w, r, s.logger, tooMany.Wait)
+	case errors.Is(err, context.DeadlineExceeded):
+		writeBusy(w, r, s.logger)
+	default:
+		writeFailure(w, r, s.logger, err)
+	}
 }
 
 func (s *sessions) signOut(w http.ResponseWriter, r *http.Request, session auth.Session) {

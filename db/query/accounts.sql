@@ -7,7 +7,7 @@ INSERT INTO role_events (user_id, role, department_id, action, actor_user_id) VA
 
 -- name: LockAccount :one
 -- Whoever changes an account, its roles or its link takes this lock first, so they take turns.
-SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE;
+SELECT (password_hash IS NOT NULL)::boolean AS has_password FROM users WHERE id = $1 FOR NO KEY UPDATE;
 
 -- name: InternshipsOf :many
 -- Active and ended ones, and whether each names the caller as a mentor.
@@ -31,6 +31,9 @@ WHERE l.token_hash = $1 AND l.kind = $2 AND l.expires_at > clock_timestamp();
 
 -- name: UseLink :execrows
 DELETE FROM sign_in_links WHERE token_hash = $1 AND kind = $2 AND expires_at > clock_timestamp();
+
+-- name: DeleteLinkOf :exec
+DELETE FROM sign_in_links WHERE user_id = $1;
 
 -- name: DeleteExpiredLinks :exec
 DELETE FROM sign_in_links WHERE expires_at <= clock_timestamp();

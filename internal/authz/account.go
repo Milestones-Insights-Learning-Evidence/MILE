@@ -37,6 +37,11 @@ func CheckAccount(c Caller, p Permission, a Account) error {
 	if !reaches(c, p, a) {
 		return ErrForbidden
 	}
+	// Changing your own password takes the one you have. A reset link for your own
+	// account would be a way around that for whoever finds your computer unlocked.
+	if p == AccountReset && a.ID == c.ID {
+		return ErrForbidden
+	}
 	// Inviting, resetting or reactivating an account gives someone the use of
 	// every role it holds, so the caller must be allowed to grant each one.
 	// Without this, a system administrator could reset an HR administrator's
