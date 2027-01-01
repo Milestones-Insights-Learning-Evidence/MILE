@@ -7,12 +7,13 @@ package db
 
 import (
 	"context"
+	"net/netip"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const recordAudit = `-- name: RecordAudit :exec
-INSERT INTO audit_events (actor_user_id, action, target_kind, target_id, outcome) VALUES ($1, $2, $3, $4, $5)
+INSERT INTO audit_events (actor_user_id, action, target_kind, target_id, outcome, ip) VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type RecordAuditParams struct {
@@ -21,6 +22,7 @@ type RecordAuditParams struct {
 	TargetKind  pgtype.Text
 	TargetID    pgtype.UUID
 	Outcome     string
+	Ip          *netip.Addr
 }
 
 func (q *Queries) RecordAudit(ctx context.Context, arg RecordAuditParams) error {
@@ -30,6 +32,7 @@ func (q *Queries) RecordAudit(ctx context.Context, arg RecordAuditParams) error 
 		arg.TargetKind,
 		arg.TargetID,
 		arg.Outcome,
+		arg.Ip,
 	)
 	return err
 }

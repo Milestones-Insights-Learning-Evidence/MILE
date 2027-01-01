@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
+	"time"
 
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/auth"
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/authz"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/setup"
 )
 
@@ -14,6 +16,8 @@ type SetupService interface {
 	NeedsAdministrator(ctx context.Context) (bool, error)
 	SecretConfigured() bool
 	CreateAdministrator(ctx context.Context, secret string, in setup.Administrator) error
+	NeedsOrganisation(ctx context.Context) (bool, error)
+	CreateOrganisation(ctx context.Context, caller authz.Caller, in setup.Organisation) error
 }
 
 type setupStatus struct {
@@ -30,7 +34,10 @@ type setupRequest struct {
 	setup.Administrator
 }
 
-func setupRoutes(mux *http.ServeMux, service SetupService, logger *slog.Logger) {
+func setupRoutes(mux *http.ServeMux, service SetupService, s *sessions) {
+	logger := s.logger
+	// Wrong setup secrets allowed from one address.
+	limiter := auth.NewLimiter(10, 15*time.Minute)
 	mux.HandleFunc("/api/v1/setup", byMethod(map[string]http.HandlerFunc{
 		http.MethodGet: func(w http.ResponseWriter, r *http.Request) {
 			needed, err := service.NeedsAdministrator(r.Context())
@@ -50,7 +57,15 @@ func setupRoutes(mux *http.ServeMux, service SetupService, logger *slog.Logger) 
 			if !readJSON(w, r, &in) {
 				return
 			}
+			key := auth.AddressKey(s.clients.address(r))
+			if wait := limiter.Take(key); wait > 0 {
+				writeTooMany(w, r, logger, wait)
+				return
+			}
 			err := service.CreateAdministrator(r.Context(), in.Secret, in.Administrator)
+			if !errors.Is(err, setup.ErrWrongSecret) {
+				limiter.Return(key)
+			}
 			var invalid setup.Invalid
 			switch {
 			case err == nil:
@@ -69,5 +84,28 @@ func setupRoutes(mux *http.ServeMux, service SetupService, logger *slog.Logger) 
 				writeFailure(w, r, logger, err)
 			}
 		},
+	}))
+	mux.HandleFunc("/api/v1/setup/organisation", byMethod(map[string]http.HandlerFunc{
+		http.MethodPost: s.signedIn(func(w http.ResponseWriter, r *http.Request, session auth.Session) {
+			var in setup.Organisation
+			if !readJSON(w, r, &in) {
+				return
+			}
+			err := service.CreateOrganisation(r.Context(), session.Caller, in)
+			var invalid setup.Invalid
+			switch {
+			case err == nil:
+				logger.Info("organisation created; setup is complete", "request_id", RequestID(r.Context()))
+				w.WriteHeader(http.StatusNoContent)
+			case errors.Is(err, authz.ErrForbidden):
+				writeProblem(w, r, http.StatusForbidden, "Only the system administrator can do this.")
+			case errors.Is(err, setup.ErrDone):
+				writeProblem(w, r, http.StatusConflict, "The organisation already exists.")
+			case errors.As(err, &invalid):
+				writeInvalid(w, r, invalid)
+			default:
+				writeFailure(w, r, logger, err)
+			}
+		}),
 	}))
 }

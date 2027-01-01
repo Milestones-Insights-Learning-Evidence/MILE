@@ -1,0 +1,188 @@
+package api
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/auth"
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/authz"
+)
+
+// SessionService signs people in and out; *auth.Sessions in production.
+type SessionService interface {
+	SignIn(ctx context.Context, email, password string, client auth.Client, previous string) (token string, expires time.Time, err error)
+	Authenticate(ctx context.Context, token string) (auth.Session, error)
+	SignOut(ctx context.Context, session auth.Session, client auth.Client) error
+}
+
+// signInTimeout bounds a sign-in, which can wait for others to be checked.
+const signInTimeout = 10 * time.Second
+
+type sessions struct {
+	service SessionService
+	setup   SetupService
+	clients *clients
+	logger  *slog.Logger
+	secure  bool
+}
+
+type signInRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+type sessionAnswer struct {
+	Person personAnswer `json:"person"`
+	Roles  []roleAnswer `json:"roles"`
+	// NeedsOrganisation: setup is not finished, so the interface shows the
+	// organisation form and nothing else.
+	NeedsOrganisation bool `json:"needs_organisation"`
+}
+
+type personAnswer struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+type roleAnswer struct {
+	Role       authz.Role `json:"role"`
+	Department string     `json:"department_id,omitempty"`
+}
+
+func (s *sessions) routes(mux *http.ServeMux) {
+	mux.HandleFunc("/api/v1/session", byMethod(map[string]http.HandlerFunc{
+		http.MethodPost:   s.signIn,
+		http.MethodGet:    s.signedIn(s.show),
+		http.MethodDelete: s.signedIn(s.signOut),
+	}))
+}
+
+func (s *sessions) signIn(w http.ResponseWriter, r *http.Request) {
+	var in signInRequest
+	if !readJSON(w, r, &in) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), signInTimeout)
+	defer cancel()
+	token, expires, err := s.service.SignIn(ctx, in.Email, in.Password, s.clients.of(r), s.token(r))
+	var tooMany auth.TooManyAttempts
+	switch {
+	case err == nil:
+		http.SetCookie(w, s.cookie(token, expires))
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, auth.ErrWrongCredentials):
+		writeProblem(w, r, http.StatusUnauthorized, "The email or the password is wrong.")
+	case errors.As(err, &tooMany):
+		writeTooMany(w, r, s.logger, tooMany.Wait)
+	case errors.Is(err, context.DeadlineExceeded):
+		s.logger.Warn("a sign-in was not finished in time", "request_id", RequestID(r.Context()))
+		w.Header().Set("Retry-After", "5")
+		writeProblem(w, r, http.StatusServiceUnavailable, "The server is busy. Try again in a few seconds.")
+	default:
+		writeFailure(w, r, s.logger, err)
+	}
+}
+
+func (s *sessions) show(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	needed, err := s.setup.NeedsOrganisation(r.Context())
+	if err != nil {
+		writeFailure(w, r, s.logger, err)
+		return
+	}
+	answer := sessionAnswer{
+		Person:            personAnswer{ID: idText(session.Caller.ID), Name: session.Name, Email: session.Email},
+		Roles:             []roleAnswer{},
+		NeedsOrganisation: needed,
+	}
+	for _, g := range session.Caller.Grants {
+		answer.Roles = append(answer.Roles, roleAnswer{Role: g.Role, Department: idText(g.Department)})
+	}
+	writeJSON(w, r, answer)
+}
+
+func (s *sessions) signOut(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	if err := s.service.SignOut(r.Context(), session, s.clients.of(r)); err != nil {
+		writeFailure(w, r, s.logger, err)
+		return
+	}
+	s.forget(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// signedIn runs a handler for a signed-in person and answers 401 for anyone
+// else. Every route needs it unless it says otherwise in New.
+func (s *sessions) signedIn(next func(http.ResponseWriter, *http.Request, auth.Session)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		token := s.token(r)
+		session, err := s.service.Authenticate(r.Context(), token)
+		if errors.Is(err, auth.ErrNotSignedIn) {
+			if token != "" {
+				s.forget(w)
+			}
+			writeProblem(w, r, http.StatusUnauthorized, "Sign in first.")
+			return
+		}
+		if err != nil {
+			writeFailure(w, r, s.logger, err)
+			return
+		}
+		next(w, r, session)
+	}
+}
+
+func (s *sessions) token(r *http.Request) string {
+	cookie, err := r.Cookie(s.cookieName())
+	if err != nil {
+		return ""
+	}
+	return cookie.Value
+}
+
+// cookieName: browsers accept a __Host- cookie only over HTTPS and only from
+// this very host, so another site on the same domain cannot plant one.
+func (s *sessions) cookieName() string {
+	if s.secure {
+		return "__Host-mile_session"
+	}
+	return "mile_session" // development without HTTPS
+}
+
+func (s *sessions) cookie(token string, expires time.Time) *http.Cookie {
+	return &http.Cookie{
+		Name: s.cookieName(), Value: token, Path: "/", Expires: expires,
+		HttpOnly: true, // no script can read it
+		Secure:   s.secure,
+		// Lax, not Strict: a link in an email must open MILE signed in.
+		SameSite: http.SameSiteLaxMode,
+	}
+}
+
+func (s *sessions) forget(w http.ResponseWriter) {
+	cookie := s.cookie("", time.Time{})
+	cookie.MaxAge = -1
+	http.SetCookie(w, cookie)
+}
+
+func writeTooMany(w http.ResponseWriter, r *http.Request, logger *slog.Logger, wait time.Duration) {
+	logger.Warn("too many wrong attempts", "request_id", RequestID(r.Context()))
+	w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+	writeProblem(w, r, http.StatusTooManyRequests, "Too many wrong attempts. Try again later.")
+}
+
+// idText is the usual form of a UUID, or empty for none.
+func idText(id authz.ID) string {
+	if id == (authz.ID{}) {
+		return ""
+	}
+	h := hex.EncodeToString(id[:])
+	return fmt.Sprintf("%s-%s-%s-%s-%s", h[:8], h[8:12], h[12:16], h[16:20], h[20:])
+}

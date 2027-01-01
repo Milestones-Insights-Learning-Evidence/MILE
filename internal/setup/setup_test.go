@@ -2,7 +2,6 @@ package setup
 
 import (
 	"errors"
-	"log/slog"
 	"maps"
 	"strings"
 	"sync"
@@ -10,8 +9,8 @@ import (
 
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/auth"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/authz"
-	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/database"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/dbtest"
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/dbtest/migrated"
 )
 
 const secret = "0123456789abcdef0123456789abcdef"
@@ -24,41 +23,11 @@ func organisation() Organisation {
 	return Organisation{Name: " Acme ", Department: "Backend", TimeZone: "Africa/Cairo", WorkingDays: []int{4, 0, 1, 2, 3}}
 }
 
-func openDB(t *testing.T) *database.DB {
-	t.Helper()
-	test := dbtest.New(t)
-	ctx := dbtest.Context(t)
-	owner, err := database.Connect(ctx, test.Migrator)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer owner.Close(ctx)
-	if _, _, err := database.Migrate(ctx, owner, slog.New(slog.DiscardHandler)); err != nil {
-		t.Fatal(err)
-	}
-	db, err := database.Open(ctx, test.App, database.PoolOptions{MaxConns: 8})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(db.Close)
-	return db
-}
-
-// query returns one text value.
-func query(t *testing.T, db *database.DB, sql string) string {
-	t.Helper()
-	var value string
-	if err := db.Pool().QueryRow(dbtest.Context(t), sql).Scan(&value); err != nil {
-		t.Fatalf("%s: %v", sql, err)
-	}
-	return value
-}
-
 // withAdministrator does the first step and returns the new person as a caller.
-func withAdministrator(t *testing.T, db *database.DB) authz.Caller {
+func withAdministrator(t *testing.T, db migrated.DB) authz.Caller {
 	t.Helper()
 	ctx := dbtest.Context(t)
-	if err := New(db, secret).CreateAdministrator(ctx, secret, administrator()); err != nil {
+	if err := New(db.DB, secret).CreateAdministrator(ctx, secret, administrator()); err != nil {
 		t.Fatal(err)
 	}
 	caller := authz.Caller{Grants: []authz.Grant{{Role: authz.SystemAdmin}}}
@@ -70,14 +39,14 @@ func withAdministrator(t *testing.T, db *database.DB) authz.Caller {
 
 func TestCreateAdministrator(t *testing.T) {
 	t.Parallel()
-	db := openDB(t)
+	db := migrated.New(t)
 	ctx := dbtest.Context(t)
-	s := New(db, secret)
+	s := New(db.DB, secret)
 
 	if needed, err := s.NeedsAdministrator(ctx); err != nil || !needed {
 		t.Fatalf("a fresh database: needed %v, err %v", needed, err)
 	}
-	if err := New(db, "").CreateAdministrator(ctx, "", administrator()); !errors.Is(err, ErrNoSecret) {
+	if err := New(db.DB, "").CreateAdministrator(ctx, "", administrator()); !errors.Is(err, ErrNoSecret) {
 		t.Errorf("a server with no secret: err %v; want ErrNoSecret", err)
 	}
 	for _, wrong := range []string{"", secret[:31], secret + "0"} {
@@ -91,7 +60,7 @@ func TestCreateAdministrator(t *testing.T) {
 	if err := s.CreateAdministrator(ctx, secret, bad); !errors.As(err, &invalid) {
 		t.Errorf("no email: err %v; want Invalid", err)
 	}
-	if n := query(t, db, `SELECT (SELECT count(*) FROM installation) || ' ' || (SELECT count(*) FROM users)`); n != "0 0" {
+	if n := db.Text(t, `SELECT (SELECT count(*) FROM installation) || ' ' || (SELECT count(*) FROM users)`); n != "0 0" {
 		t.Fatalf("the refused attempts left installations and users: %s", n)
 	}
 
@@ -105,18 +74,18 @@ func TestCreateAdministrator(t *testing.T) {
 		`SELECT a.action || ' ' || a.outcome || ' ' || (a.target_id = i.id) || ' ' || (a.actor_user_id = u.id)
 		   FROM audit_events a, installation i, users u`: "installation.setup ok true true",
 	} {
-		if got := query(t, db, sql); got != want {
+		if got := db.Text(t, sql); got != want {
 			t.Errorf("%s\n got %q; want %q", sql, got, want)
 		}
 	}
-	hash := query(t, db, `SELECT password_hash FROM users`)
+	hash := db.Text(t, `SELECT password_hash FROM users`)
 	if match, _, err := auth.VerifyPassword(ctx, administrator().Password, hash); err != nil || !match {
 		t.Errorf("the administrator's password does not match: %v, err %v", match, err)
 	}
 
 	// The step is over, for this process and for one that starts now. The
 	// organisation is still missing.
-	for name, after := range map[string]*Service{"the same server": s, "a restarted server": New(db, secret), "one without the secret": New(db, "")} {
+	for name, after := range map[string]*Service{"the same server": s, "a restarted server": New(db.DB, secret), "one without the secret": New(db.DB, "")} {
 		if needed, err := after.NeedsAdministrator(ctx); err != nil || needed {
 			t.Errorf("%s: needed %v, err %v", name, needed, err)
 		}
@@ -131,10 +100,10 @@ func TestCreateAdministrator(t *testing.T) {
 
 func TestCreateOrganisation(t *testing.T) {
 	t.Parallel()
-	db := openDB(t)
+	db := migrated.New(t)
 	ctx := dbtest.Context(t)
 	caller := withAdministrator(t, db)
-	s := New(db, "") // the second step does not use the secret
+	s := New(db.DB, "") // the second step does not use the secret
 
 	for name, other := range map[string]authz.Caller{
 		"nobody":              {},
@@ -150,7 +119,7 @@ func TestCreateOrganisation(t *testing.T) {
 	if err := s.CreateOrganisation(ctx, caller, bad); !errors.As(err, &invalid) {
 		t.Errorf("a bad time zone: err %v; want Invalid", err)
 	}
-	if n := query(t, db, `SELECT count(*)::text FROM organisations`); n != "0" {
+	if n := db.Text(t, `SELECT count(*)::text FROM organisations`); n != "0" {
 		t.Fatalf("the refused attempts left %s organisations", n)
 	}
 
@@ -165,11 +134,11 @@ func TestCreateOrganisation(t *testing.T) {
 		`SELECT string_agg(a.action || ' ' || a.target_kind, ', ' ORDER BY seq) FROM audit_events a`:                                "installation.setup installation, installation.setup organisation",
 		`SELECT count(*)::text FROM audit_events a JOIN organisations o ON o.id = a.target_id JOIN users u ON u.id = actor_user_id`: "1",
 	} {
-		if got := query(t, db, sql); got != want {
+		if got := db.Text(t, sql); got != want {
 			t.Errorf("%s\n got %q; want %q", sql, got, want)
 		}
 	}
-	for name, after := range map[string]*Service{"the same server": s, "a restarted server": New(db, "")} {
+	for name, after := range map[string]*Service{"the same server": s, "a restarted server": New(db.DB, "")} {
 		if needed, err := after.NeedsOrganisation(ctx); err != nil || needed {
 			t.Errorf("%s: needed %v, err %v", name, needed, err)
 		}
@@ -183,7 +152,7 @@ func TestCreateOrganisation(t *testing.T) {
 // Each has a server of its own, as two replicas would.
 func TestEachStepHappensOnce(t *testing.T) {
 	t.Parallel()
-	db := openDB(t)
+	db := migrated.New(t)
 	ctx := dbtest.Context(t)
 	race := func(step string, run func(*Service) error) {
 		t.Helper()
@@ -194,7 +163,7 @@ func TestEachStepHappensOnce(t *testing.T) {
 		for i := range attempts {
 			ready.Add(1)
 			finished.Go(func() {
-				s := New(db, secret)
+				s := New(db.DB, secret)
 				ready.Done()
 				<-start
 				errs[i] = run(s)
@@ -221,7 +190,7 @@ func TestEachStepHappensOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	race("organisation", func(s *Service) error { return s.CreateOrganisation(ctx, caller, organisation()) })
-	if got := query(t, db, `SELECT (SELECT count(*) FROM users) || ' ' || (SELECT count(*) FROM organisations) || ' ' || (SELECT count(*) FROM departments) || ' ' || (SELECT count(*) FROM user_roles)`); got != "1 1 1 3" {
+	if got := db.Text(t, `SELECT (SELECT count(*) FROM users) || ' ' || (SELECT count(*) FROM organisations) || ' ' || (SELECT count(*) FROM departments) || ' ' || (SELECT count(*) FROM user_roles)`); got != "1 1 1 3" {
 		t.Errorf("users, organisations, departments, roles: %s; want 1 1 1 3", got)
 	}
 }
@@ -229,13 +198,13 @@ func TestEachStepHappensOnce(t *testing.T) {
 // A failure late in a step leaves nothing, so the step can be tried again.
 func TestAFailedStepLeavesNothing(t *testing.T) {
 	t.Parallel()
-	db := openDB(t)
+	db := migrated.New(t)
 	ctx := dbtest.Context(t)
 	// The address is taken, which the database notices only at the second insert.
 	if _, err := db.Pool().Exec(ctx, `INSERT INTO users (display_name, email) VALUES ('Mona', 'mona@acme.test')`); err != nil {
 		t.Fatal(err)
 	}
-	s := New(db, secret)
+	s := New(db.DB, secret)
 	if err := s.CreateAdministrator(ctx, secret, administrator()); err == nil || errors.Is(err, ErrDone) {
 		t.Fatalf("err %v; want the database's refusal", err)
 	}
@@ -248,7 +217,7 @@ func TestAFailedStepLeavesNothing(t *testing.T) {
 	if err := s.CreateOrganisation(ctx, stranger, organisation()); err == nil || errors.Is(err, ErrDone) {
 		t.Fatalf("err %v; want the database's refusal", err)
 	}
-	if got := query(t, db, `SELECT (SELECT count(*) FROM organisations) || ' ' || (SELECT count(*) FROM departments)`); got != "0 0" {
+	if got := db.Text(t, `SELECT (SELECT count(*) FROM organisations) || ' ' || (SELECT count(*) FROM departments)`); got != "0 0" {
 		t.Errorf("organisations, departments: %s; want none", got)
 	}
 	if needed, err := s.NeedsOrganisation(ctx); err != nil || !needed {

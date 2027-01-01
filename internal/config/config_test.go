@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -274,5 +275,23 @@ func TestSetupSecret(t *testing.T) {
 	slog.New(slog.NewTextHandler(&logs, nil)).Info("config", "config", c)
 	if strings.Contains(logs.String(), secret) {
 		t.Error("the setup secret is in the log")
+	}
+}
+
+func TestTrustedProxies(t *testing.T) {
+	for list, want := range map[string]string{
+		"10.0.0.5":                        "[10.0.0.5/32]",
+		" 10.0.0.5 , 10.42.7.1/16,":       "[10.0.0.5/32 10.42.0.0/16]",
+		"::ffff:10.0.0.5, fd00::1/8, ::1": "[10.0.0.5/32 fd00::/8 ::1/128]",
+	} {
+		c, err := load(lookupMap(withDatabase(map[string]string{"MILE_TRUSTED_PROXIES": list})))
+		if got := fmt.Sprint(c.TrustedProxies); err != nil || got != want {
+			t.Errorf("%q: %s, err %v; want %s", list, got, err, want)
+		}
+	}
+	for _, bad := range []string{"proxy.example.org", "10.0.0.5 10.0.0.6", "10.0.0.0/33", "0.0.0.0/0", "10.0.0.5, ::/0"} {
+		if _, err := load(lookupMap(withDatabase(map[string]string{"MILE_TRUSTED_PROXIES": bad}))); err == nil || !strings.Contains(err.Error(), "MILE_TRUSTED_PROXIES must be") {
+			t.Errorf("%q: err %v; want a refusal", bad, err)
+		}
 	}
 }
