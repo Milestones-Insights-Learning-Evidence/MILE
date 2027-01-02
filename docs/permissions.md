@@ -1,6 +1,6 @@
 # Permissions matrix
 
-- Status: Agreed by the owner, 28 December 2026. Section 7 lists the decisions. Extended 29 December 2026 for task timing (ADR-09) and with PM-7 and PM-8.
+- Status: Agreed by the owner, 28 December 2026. Section 7 lists the decisions. Extended 29 December 2026 for task timing (ADR-09) and with PM-7 and PM-8, and 2 January 2027 with PM-9.
 - Plan: `docs/IMPLEMENTATION_PLAN.md` v4.1, sections 3.2 to 3.5 and Phase 3
 - Decisions: DEC10, DEC22, DEC28, DEC42, DEC50, DEC53, DEC67 to DEC69, DEC81; O70; ADR-09
 - The authorisation code (`internal/authz`) and its tests are derived from section 4. A change to who may do what changes this document first.
@@ -119,7 +119,7 @@ These hold for the five roles, for any combination of them and for any custom ro
 5. **Only the person who made a move can undo it**, inside the undo window.
 6. **The person who moves the card decides the reason list** (DEC10). An intern moving their own card gets the intern list.
 7. **A role that runs the system cannot also open evidence.** `settings.system`, `role.grant_system` and `backup.read` never share a role with a permission that reads evidence. One person may hold two roles, and that is visible in the account list.
-8. **You can only give what you may grant.** An invitation, a reset link, a new email address or a reactivation is allowed only when the caller may grant every role that account holds. Otherwise a system administrator could reset an HR administrator's password, sign in as them and read evidence. Deactivating is held to the same rule for a caller who can grant no administrator role, so a department administrator can deactivate interns and mentors but no administrator (PM-8).
+8. **You can only give what you may grant.** An invitation, a reset link, a new email address or a reactivation is allowed only when the caller may grant every role that account holds. Otherwise a system administrator could reset an HR administrator's password, sign in as them and read evidence. Deactivating is held to the same rule for a caller who can grant no administrator role, so a department administrator can deactivate interns and mentors but no administrator (PM-8). No one uses `account.reset` on their own account: changing your own password takes the one you have (PM-9).
 9. **No one changes their own roles**, and the last active HR administrator and the last active system administrator cannot be removed or deactivated.
 10. **Some things have no permission at all**: deleting or editing history, switching off retention, and clearing the audit log, the settings change log or the erasure log.
 
@@ -133,7 +133,7 @@ For rule 8, the intern role counts as one that whoever holds `membership.manage`
 
 ## 7. Decisions behind the matrix
 
-PM-1 to PM-6 were accepted by the owner on 28 December 2026, PM-7 and PM-8 on 29 December 2026.
+PM-1 to PM-6 were accepted by the owner on 28 December 2026, PM-7 and PM-8 on 29 December 2026, PM-9 on 2 January 2027.
 
 | ID | Decision | Why |
 | --- | --- | --- |
@@ -145,6 +145,7 @@ PM-1 to PM-6 were accepted by the owner on 28 December 2026, PM-7 and PM-8 on 29
 | PM-6 | Adding someone who already holds a role to a cohort asks for confirmation first. | It makes them an intern as well: they count in the licence, and rule 1 applies to them. |
 | PM-7 | After a membership ends, its last mentors can still confirm or reject what was waiting and finish the review, as section 3 describes. | A reason given on the last day could otherwise never be confirmed, and the review could not be completed. |
 | PM-8 | A department administrator can deactivate interns and mentors, but no administrator. HR and system administrators can still deactivate any account in their scope. | Otherwise a department administrator could lock out the people who judge the evidence. |
+| PM-9 | No one makes a password-reset link for their own account. | Whoever finds an administrator's computer unlocked could otherwise take the account over without knowing the password. |
 
 ## 8. How it is built and tested
 

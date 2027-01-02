@@ -27,5 +27,8 @@ DELETE FROM sessions WHERE id = $1;
 -- name: EndSessionByToken :exec
 DELETE FROM sessions WHERE token_hash = $1;
 
+-- name: EndSessionsOf :exec
+DELETE FROM sessions WHERE user_id = $1;
+
 -- name: DeleteExpiredSessions :exec
 DELETE FROM sessions WHERE expires_at <= clock_timestamp();

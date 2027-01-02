@@ -14,9 +14,11 @@
 #      503, and after it resumes 200 again.
 #   6. The first account: refused with a wrong secret and from another site, done once with the
 #      right one, and refused after that. Then that person signs in, creates the organisation and
-#      signs out, and the session has the client's address as a trusted proxy reported it.
+#      a cohort, invites an intern and signs out, and the session has the client's address as a
+#      trusted proxy reported it. The intern joins with the link, once, signs in
+#      and changes their password.
 #   7. SIGTERM gives a clean, drained shutdown.
-#   8. No role password, metrics token, setup secret or administrator password appears in any
+#   8. No role password, metrics token, setup secret, invitation or person's password appears in any
 #      container's log.
 #
 # Usage: deploy/smoke-test.sh IMAGE [EXPECTED_VERSION]
@@ -44,6 +46,8 @@ rand_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 token="$(rand_hex 32)"
 setup_secret="$(rand_hex 32)"
 person_password="$(rand_hex 16)"
+intern_password="$(rand_hex 16)"
+intern_new_password="$(rand_hex 16)"
 admin_password="$(rand_hex 16)"
 migrator_password="$(rand_hex 16)"
 app_password="$(rand_hex 16)"
@@ -314,11 +318,37 @@ case "$(session)" in
 esac
 from="$(docker exec "$db" psql -X -tA -U postgres -d mile -c "SELECT host(ip) FROM sessions")"
 [ "$from" = 203.0.113.7 ] || fail "the session has the address '$from', expected 203.0.113.7, which the proxy reported"
+post() { # post PATH: sends standard input as the signed-in person and prints the answer
+  curl -s --max-time 5 -H "Content-Type: application/json" -H "Cookie: $cookie" --data-binary @- "http://127.0.0.1:$port/api/v1$1"
+}
+department="$(session | sed -n 's/.*"department_id":"\([^"]*\)".*/\1/p')"
+cohort="$(printf '{"name":"Smoke","department_id":"%s","starts_on":"%s","ends_on":"%s"}' "$department" "$(date -u +%Y)-01-01" "$(($(date -u +%Y) + 1))-12-31" |
+  post /cohorts | sed -n 's/^{"id":"\(.*\)"}$/\1/p')"
+[ -n "$cohort" ] || fail "creating a cohort gave no id"
+invitation="$(printf '{"name":"Smoke Intern","email":"intern@mile.example.org","cohort_id":"%s"}' "$cohort" | post /invitations)"
+invitation_token="$(sed -n 's|.*"link":"https://mile.example.org/join#\([^"]*\)".*|\1|p' <<<"$invitation")"
+[ -n "$invitation_token" ] || fail "the invitation gave no link to https://mile.example.org/join"
 code="$(status /api/v1/session -X DELETE -H "Cookie: $cookie")"
 [ "$code" = 204 ] || fail "signing out answered $code, expected 204"
 code="$(status /api/v1/session -H "Cookie: $cookie")"
 [ "$code" = 401 ] || fail "the old cookie answered $code after signing out, expected 401"
-echo "wrong password 401, signed in, organisation created, signed out, the old cookie 401"
+echo "wrong password 401, signed in, organisation and cohort created, intern invited, signed out, the old cookie 401"
+
+echo "== the intern joins with the link and signs in"
+join() { printf '{"token":"%s","password":"%s"}' "$invitation_token" "$intern_password" | status /api/v1/join -H "Content-Type: application/json" --data-binary @-; }
+code="$(join)"
+[ "$code" = 204 ] || fail "joining answered $code, expected 204"
+code="$(join)"
+[ "$code" = 404 ] || fail "using the link again answered $code, expected 404"
+intern_cookie="$(printf '{"email":"intern@mile.example.org","password":"%s"}' "$intern_password" |
+  curl -s -i --max-time 15 -H "Content-Type: application/json" --data-binary @- "$session_url" | sed -n 's/^Set-Cookie: \([^;]*\);.*/\1/p')"
+[ -n "$intern_cookie" ] || fail "the intern could not sign in"
+code="$(printf '{"current_password":"%s","new_password":"%s"}' "$intern_password" "$intern_new_password" |
+  status /api/v1/session/password -X PUT -H "Content-Type: application/json" -H "Cookie: $intern_cookie" --data-binary @-)"
+[ "$code" = 204 ] || fail "changing the password answered $code, expected 204"
+code="$(status /api/v1/session -H "Cookie: $intern_cookie")"
+[ "$code" = 401 ] || fail "the session from before the change answered $code, expected 401"
+echo "joined 204, the link a second time 404, signed in, password changed 204, the old session 401"
 
 echo "== container health check"
 for _ in $(seq 20); do
@@ -353,11 +383,11 @@ all_logs=""
 for c in "${containers[@]}"; do
   all_logs+="$(docker logs "$c" 2>&1 || true)"$'\n'
 done
-for secret in "$token" "$session_token" "$setup_secret" "$person_password" "$admin_password" "$migrator_password" "$app_password" "$retention_password" "$backup_password"; do
+for secret in "$token" "$session_token" "$setup_secret" "$person_password" "$intern_password" "$intern_new_password" "$invitation_token" "$admin_password" "$migrator_password" "$app_password" "$retention_password" "$backup_password"; do
   case "$all_logs" in
     *"$secret"*) fail "a secret appears in a container log (check the logs of ${containers[*]})" ;;
   esac
 done
-echo "absent: the metrics token, the setup secret, the session token, the administrator's password and all five database passwords"
+echo "absent: the metrics token, the setup secret, the session token, the invitation, both people's passwords and all five database passwords"
 
 echo "OK: container smoke test passed for $image"

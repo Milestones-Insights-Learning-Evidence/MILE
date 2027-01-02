@@ -71,7 +71,7 @@ func needs(ctx context.Context, done *atomic.Bool, check func(context.Context) (
 
 // CreateAdministrator creates the first account, as the system administrator.
 // Of two attempts at once one gets ErrDone, and a failure leaves nothing behind.
-// Input that cannot be used is returned as an Invalid.
+// Input that cannot be used is returned as an input.Invalid.
 func (s *Service) CreateAdministrator(ctx context.Context, secret string, in Administrator) error {
 	needed, err := s.NeedsAdministrator(ctx)
 	if err != nil {

@@ -1,6 +1,6 @@
 # Database schema
 
-Eight migrations create 44 tables and 6 views on PostgreSQL: 43 tables for the product and `schema_migrations`, the migration history. The first seven are Phase 2; `0008` begins Phase 3. They live in `internal/database/migrations/`, are embedded in the `mile` binary and are applied by `mile migrate`. They implement implementation plan v4.0 Phase 2, ADR-07 and ADR-08, and the data inventory of the Data Handling and Integrity document. The `data_inventory` table holds the same inventory, and the tests fail if a table or a column pointing at a person is missing from it.
+Nine migrations create 44 tables and 6 views on PostgreSQL: 43 tables for the product and `schema_migrations`, the migration history. The first seven are Phase 2; `0008` and `0009` belong to Phase 3. They live in `internal/database/migrations/`, are embedded in the `mile` binary and are applied by `mile migrate`. They implement implementation plan v4.0 Phase 2, ADR-07 and ADR-08, and the data inventory of the Data Handling and Integrity document. The `data_inventory` table holds the same inventory, and the tests fail if a table or a column pointing at a person is missing from it.
 
 Status, 30 December 2026: applied, rolled back and reapplied on PostgreSQL 16.16, 17.12, 18.7 and 19.0. On each version the schema tests (`schema_test.go` and `identity_schema_test.go` in `internal/database`) pass under the real application, retention, backup and owner roles. They include four concurrency cases and a dump-and-restore round trip. CI runs them on all four versions on every pull request (O62).
 
@@ -17,6 +17,7 @@ Status, 30 December 2026: applied, rolled back and reapplied on PostgreSQL 16.16
 | `0006_operations` | Settings with limits and a change log written by the database, the audited events, audit log, erasure log, jobs, outbox, idempotency keys, data inventory |
 | `0007_guards_and_grants` | Append-only, erasure-log, migration-history and no-truncate triggers; grants for the runtime, retention and backup roles |
 | `0008_identity` | Role history and the view of current roles, identity-provider links, sessions, invitation and reset links |
+| `0009_join_and_cohort_audit` | Two more audited events: using an invitation, and managing cohorts |
 
 Each `.up.sql` has a `.down.sql` for development rollback; only the `.up.sql` files are embedded, so a release never runs a rollback.
 

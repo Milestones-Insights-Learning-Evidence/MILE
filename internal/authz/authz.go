@@ -113,3 +113,17 @@ func allowed(c Caller, p Permission, r Record) bool {
 func sameDepartment(g Grant, department ID) bool {
 	return department != (ID{}) && g.Department == department
 }
+
+// Scope returns where the caller holds p, for queries that list records: in the
+// whole installation, or in some departments. Nowhere is no departments.
+func Scope(c Caller, p Permission) (everywhere bool, departments []ID) {
+	for _, g := range c.Grants {
+		switch roles[g.Role][p] {
+		case installation:
+			everywhere = true
+		case department:
+			departments = append(departments, g.Department)
+		}
+	}
+	return everywhere, departments
+}

@@ -250,3 +250,124 @@ func TestSignInLimits(t *testing.T) {
 	expect(s, "a third address", mona, goodPassword, at("41.33.10.9"), TooManyAttempts{})
 	expect(s, "another account", omar, "wrong", office, ErrWrongCredentials)
 }
+
+func TestChangePassword(t *testing.T) {
+	t.Parallel()
+	db, ctx := withAccounts(t)
+	s := NewSessions(db.DB)
+	s.both = NewLimiter(3, time.Hour)
+	const next = "another good password"
+	signIn := func(password string) (Session, string) {
+		t.Helper()
+		token, _, err := s.SignIn(ctx, "mona@acme.test", password, home, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, err := s.Authenticate(ctx, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session, token
+	}
+	session, here := signIn(goodPassword)
+	_, elsewhere := signIn(goodPassword)
+	_, unusedLink := NewToken()
+	db.Exec(t, `INSERT INTO sign_in_links (kind, token_hash, user_id) SELECT 'password_reset', $1, id FROM users WHERE display_name = 'Mona'`, unusedLink)
+
+	if token, _, err := s.ChangePassword(ctx, session, "typed-wrong", next, home); !errors.Is(err, ErrWrongCredentials) || token != "" {
+		t.Errorf("a wrong password: err %v; want ErrWrongCredentials and no token", err)
+	}
+	if _, _, err := s.ChangePassword(ctx, session, goodPassword, "short", home); !errors.Is(err, ErrPasswordTooShort) {
+		t.Errorf("a short new password: err %v; want ErrPasswordTooShort", err)
+	}
+	for _, token := range []string{here, elsewhere} {
+		if _, err := s.Authenticate(ctx, token); err != nil {
+			t.Errorf("a refused change ended a session: %v", err)
+		}
+	}
+
+	token, expires, err := s.ChangePassword(ctx, session, goodPassword, next, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := time.Until(expires); left < 11*time.Hour || left > 13*time.Hour {
+		t.Errorf("the new session lasts %v; want 12 hours", left)
+	}
+	for name, old := range map[string]string{"this browser's": here, "another browser's": elsewhere} {
+		if _, err := s.Authenticate(ctx, old); !errors.Is(err, ErrNotSignedIn) {
+			t.Errorf("%s old session: err %v; want ErrNotSignedIn", name, err)
+		}
+	}
+	if _, err := s.Authenticate(ctx, token); err != nil {
+		t.Errorf("the new session: %v", err)
+	}
+	if n := db.Text(t, `SELECT count(*)::text FROM sign_in_links`); n != "0" {
+		t.Errorf("%s unused links are left", n)
+	}
+	if got := db.Text(t, `SELECT string_agg(outcome || ' ' || host(ip) || ' ' || (actor_user_id = target_id), ', ' ORDER BY seq) FROM audit_events WHERE action = 'auth.password_change'`); got != "failed 41.33.10.7 true, ok 41.33.10.7 true" {
+		t.Errorf("audit: %s", got)
+	}
+	signIn(next)
+
+	// Whoever found the computer unlocked cannot guess without end, here or at
+	// the sign-in form: the two share their limits. One wrong try was counted above.
+	for range 2 {
+		if _, _, err := s.ChangePassword(ctx, session, "wrong", goodPassword, home); !errors.Is(err, ErrWrongCredentials) {
+			t.Errorf("err %v; want ErrWrongCredentials", err)
+		}
+	}
+	var tooMany TooManyAttempts
+	if _, _, err := s.ChangePassword(ctx, session, next, goodPassword, home); !errors.As(err, &tooMany) {
+		t.Errorf("a fourth try: err %v; want TooManyAttempts", err)
+	}
+	if _, _, err := s.SignIn(ctx, "mona@acme.test", next, home, ""); !errors.As(err, &tooMany) {
+		t.Errorf("signing in after that: err %v; want TooManyAttempts", err)
+	}
+}
+
+// Of two changes at the same moment, one wins and the other is told that the
+// password is no longer right.
+func TestTwoPasswordChangesAtOnce(t *testing.T) {
+	t.Parallel()
+	db, ctx := withAccounts(t)
+	s := NewSessions(db.DB)
+	token, _, err := s.SignIn(ctx, "mona@acme.test", goodPassword, home, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.Authenticate(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Holding the account lets both check the old password before either writes.
+	hold, err := db.Admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hold.Exec(ctx, `SELECT 1 FROM users WHERE display_name = 'Mona' FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 2)
+	for _, next := range []string{"the first new password", "the second new password"} {
+		go func() {
+			_, _, err := s.ChangePassword(ctx, session, goodPassword, next, home)
+			results <- err
+		}()
+	}
+	for waiting := 0; waiting < 2; {
+		if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := hold.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	a, b := <-results, <-results
+	if (a == nil) == (b == nil) || !errors.Is(errors.Join(a, b), ErrWrongCredentials) {
+		t.Errorf("results %v and %v; want one success and one ErrWrongCredentials", a, b)
+	}
+	if n := db.Text(t, `SELECT count(*)::text FROM sessions`); n != "1" {
+		t.Errorf("%s sessions; want the winner's", n)
+	}
+}

@@ -28,6 +28,24 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (pgtype.
 	return id, err
 }
 
+const deleteExpiredLinks = `-- name: DeleteExpiredLinks :exec
+DELETE FROM sign_in_links WHERE expires_at <= clock_timestamp()
+`
+
+func (q *Queries) DeleteExpiredLinks(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteExpiredLinks)
+	return err
+}
+
+const deleteLinkOf = `-- name: DeleteLinkOf :exec
+DELETE FROM sign_in_links WHERE user_id = $1
+`
+
+func (q *Queries) DeleteLinkOf(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteLinkOf, userID)
+	return err
+}
+
 const grantRole = `-- name: GrantRole :exec
 INSERT INTO role_events (user_id, role, department_id, action, actor_user_id) VALUES ($1, $2, $3, 'add', $4)
 `
@@ -48,4 +66,134 @@ func (q *Queries) GrantRole(ctx context.Context, arg GrantRoleParams) error {
 		arg.ActorUserID,
 	)
 	return err
+}
+
+const internshipsOf = `-- name: InternshipsOf :many
+SELECT c.department_id, EXISTS (
+  SELECT 1 FROM membership_mentors_current k WHERE k.membership_id = m.id AND k.mentor_user_id = $1
+) AS names_caller
+FROM memberships m JOIN cohorts c ON c.id = m.cohort_id
+WHERE m.user_id = $2
+`
+
+type InternshipsOfParams struct {
+	CallerID pgtype.UUID
+	UserID   pgtype.UUID
+}
+
+type InternshipsOfRow struct {
+	DepartmentID pgtype.UUID
+	NamesCaller  bool
+}
+
+// Active and ended ones, and whether each names the caller as a mentor.
+func (q *Queries) InternshipsOf(ctx context.Context, arg InternshipsOfParams) ([]InternshipsOfRow, error) {
+	rows, err := q.db.Query(ctx, internshipsOf, arg.CallerID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InternshipsOfRow{}
+	for rows.Next() {
+		var i InternshipsOfRow
+		if err := rows.Scan(&i.DepartmentID, &i.NamesCaller); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const issueLink = `-- name: IssueLink :one
+INSERT INTO sign_in_links (kind, token_hash, user_id, issued_by) VALUES ($1, $2, $3, $4) RETURNING expires_at
+`
+
+type IssueLinkParams struct {
+	Kind      SignInLinkKind
+	TokenHash []byte
+	UserID    pgtype.UUID
+	IssuedBy  pgtype.UUID
+}
+
+// The database refuses an invitation for someone who has joined or is deactivated, and replaces an older link.
+func (q *Queries) IssueLink(ctx context.Context, arg IssueLinkParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, issueLink,
+		arg.Kind,
+		arg.TokenHash,
+		arg.UserID,
+		arg.IssuedBy,
+	)
+	var expires_at pgtype.Timestamptz
+	err := row.Scan(&expires_at)
+	return expires_at, err
+}
+
+const lockAccount = `-- name: LockAccount :one
+SELECT (password_hash IS NOT NULL)::boolean AS has_password FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// Whoever changes an account, its roles or its link takes this lock first, so they take turns.
+func (q *Queries) LockAccount(ctx context.Context, id pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, lockAccount, id)
+	var has_password bool
+	err := row.Scan(&has_password)
+	return has_password, err
+}
+
+const openLink = `-- name: OpenLink :one
+SELECT u.id, u.display_name, u.email
+FROM sign_in_links l JOIN users u ON u.id = l.user_id
+WHERE l.token_hash = $1 AND l.kind = $2 AND l.expires_at > clock_timestamp()
+`
+
+type OpenLinkParams struct {
+	TokenHash []byte
+	Kind      SignInLinkKind
+}
+
+type OpenLinkRow struct {
+	ID          pgtype.UUID
+	DisplayName string
+	Email       string
+}
+
+func (q *Queries) OpenLink(ctx context.Context, arg OpenLinkParams) (OpenLinkRow, error) {
+	row := q.db.QueryRow(ctx, openLink, arg.TokenHash, arg.Kind)
+	var i OpenLinkRow
+	err := row.Scan(&i.ID, &i.DisplayName, &i.Email)
+	return i, err
+}
+
+const setPassword = `-- name: SetPassword :exec
+UPDATE users SET password_hash = $2 WHERE id = $1
+`
+
+type SetPasswordParams struct {
+	ID           pgtype.UUID
+	PasswordHash pgtype.Text
+}
+
+func (q *Queries) SetPassword(ctx context.Context, arg SetPasswordParams) error {
+	_, err := q.db.Exec(ctx, setPassword, arg.ID, arg.PasswordHash)
+	return err
+}
+
+const useLink = `-- name: UseLink :execrows
+DELETE FROM sign_in_links WHERE token_hash = $1 AND kind = $2 AND expires_at > clock_timestamp()
+`
+
+type UseLinkParams struct {
+	TokenHash []byte
+	Kind      SignInLinkKind
+}
+
+func (q *Queries) UseLink(ctx context.Context, arg UseLinkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, useLink, arg.TokenHash, arg.Kind)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

@@ -26,10 +26,14 @@ type Options struct {
 	// Ready reports whether the database answers. Nil means readiness covers
 	// the HTTP runtime only, as in tests that run without a database.
 	Ready func(context.Context) error
-	// Setup is first-run setup, and Sessions signs people in. Nil leaves their
-	// routes out, as in tests that run without a database.
+	// Setup is first-run setup, Sessions signs people in, and People manages
+	// accounts. Nil leaves their routes out, as in tests that run without a
+	// database.
 	Setup    SetupService
 	Sessions SessionService
+	People   PeopleService
+	// PublicURL is where browsers reach MILE, such as https://mile.example.org.
+	PublicURL string
 	// SecureCookies is true when browsers reach MILE over HTTPS.
 	SecureCookies bool
 	// TrustedProxies are the reverse proxies whose word on the client's address
@@ -82,6 +86,9 @@ func New(options Options) *App {
 		s := &sessions{service: options.Sessions, setup: options.Setup, clients: from, logger: options.Logger, secure: options.SecureCookies}
 		s.routes(mux)
 		setupRoutes(mux, options.Setup, s)
+		if options.People != nil {
+			peopleRoutes(mux, options.People, s, options.PublicURL)
+		}
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusNotFound, "No route matches this request.")

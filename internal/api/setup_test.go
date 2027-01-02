@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/authz"
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/input"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/setup"
 )
 
@@ -82,7 +83,7 @@ func TestSetupAnswers(t *testing.T) {
 		{"already set up", setup.ErrDone, http.StatusConflict},
 		{"no secret on the server", setup.ErrNoSecret, http.StatusForbidden},
 		{"wrong secret", setup.ErrWrongSecret, http.StatusForbidden},
-		{"invalid input", setup.Invalid{"email": "invalid"}, http.StatusUnprocessableEntity},
+		{"invalid input", input.Invalid{"email": "invalid"}, http.StatusUnprocessableEntity},
 		{"a database error", fmt.Errorf("set up: %w", errors.New("private database detail")), http.StatusInternalServerError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -191,7 +192,7 @@ func TestCreateOrganisationRoute(t *testing.T) {
 		{"not signed in", false, nil, http.StatusUnauthorized},
 		{"not the system administrator", true, authz.ErrForbidden, http.StatusForbidden},
 		{"already there", true, setup.ErrDone, http.StatusConflict},
-		{"invalid", true, setup.Invalid{"time_zone": "invalid"}, http.StatusUnprocessableEntity},
+		{"invalid", true, input.Invalid{"time_zone": "invalid"}, http.StatusUnprocessableEntity},
 		{"a database error", true, errors.New("private database detail"), http.StatusInternalServerError},
 	} {
 		service := &fakeSetup{err: tc.err}

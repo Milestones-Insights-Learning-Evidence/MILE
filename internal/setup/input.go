@@ -1,17 +1,11 @@
 package setup
 
 import (
-	"errors"
-	"maps"
-	"net/mail"
 	"slices"
-	"strings"
 	"time"
 	_ "time/tzdata" // the container image has no time-zone files of its own
-	"unicode"
-	"unicode/utf8"
 
-	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/auth"
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/input"
 )
 
 // Administrator is the first person to have an account.
@@ -22,11 +16,11 @@ type Administrator struct {
 }
 
 // clean returns the input in the form it is stored in, and what is wrong with it.
-func (in Administrator) clean() (Administrator, Invalid) {
-	invalid := Invalid{}
-	in.Name = cleanName(in.Name, "name", invalid)
-	in.Email = cleanEmail(in.Email, "email", invalid)
-	checkPassword(in.Password, "password", invalid)
+func (in Administrator) clean() (Administrator, input.Invalid) {
+	invalid := input.Invalid{}
+	in.Name = input.Name(in.Name, "name", invalid)
+	in.Email = input.Email(in.Email, "email", invalid)
+	input.Password(in.Password, "password", invalid)
 	return in, invalid
 }
 
@@ -41,10 +35,10 @@ type Organisation struct {
 }
 
 // clean returns the input in the form it is stored in, and what is wrong with it.
-func (in Organisation) clean() (Organisation, Invalid) {
-	invalid := Invalid{}
-	in.Name = cleanName(in.Name, "organisation", invalid)
-	in.Department = cleanName(in.Department, "department", invalid)
+func (in Organisation) clean() (Organisation, input.Invalid) {
+	invalid := input.Invalid{}
+	in.Name = input.Name(in.Name, "organisation", invalid)
+	in.Department = input.Name(in.Department, "department", invalid)
 	checkTimeZone(in.TimeZone, "time_zone", invalid)
 	in.WorkingDays = slices.Clone(in.WorkingDays)
 	slices.Sort(in.WorkingDays)
@@ -52,81 +46,23 @@ func (in Organisation) clean() (Organisation, Invalid) {
 	return in, invalid
 }
 
-// Invalid says what is wrong with the input: a code for each field, which the
-// interface turns into a sentence in the reader's language.
-type Invalid map[string]string
-
-const (
-	codeRequired = "required"
-	codeTooLong  = "too_long"
-	codeTooShort = "too_short"
-	codeInvalid  = "invalid"
-)
-
-func (v Invalid) Error() string {
-	return "invalid setup input: " + strings.Join(slices.Sorted(maps.Keys(v)), ", ")
-}
-
-func cleanName(name, field string, invalid Invalid) string {
-	name = strings.TrimSpace(name)
-	switch {
-	case name == "":
-		invalid[field] = codeRequired
-	case !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl):
-		invalid[field] = codeInvalid
-	case utf8.RuneCountInString(name) > 200:
-		invalid[field] = codeTooLong
-	}
-	return name
-}
-
-// cleanEmail accepts a plain address and stores it in lower case, so one person
-// cannot have two accounts that differ only in capitals.
-func cleanEmail(email, field string, invalid Invalid) string {
-	email = auth.NormaliseEmail(email)
-	parsed, err := mail.ParseAddress(email)
-	switch {
-	case email == "":
-		invalid[field] = codeRequired
-	case len(email) > 254: // the longest address that mail can be sent to
-		invalid[field] = codeTooLong
-	case err != nil || parsed.Address != email || strings.ContainsFunc(email, func(c rune) bool { return c <= ' ' || c > '~' }):
-		invalid[field] = codeInvalid
-	}
-	return email
-}
-
-func checkTimeZone(name, field string, invalid Invalid) {
+func checkTimeZone(name, field string, invalid input.Invalid) {
 	if name == "" {
-		invalid[field] = codeRequired
+		invalid[field] = input.Required
 		return
 	}
 	// "Local" would mean whatever the server's own clock is set to.
 	if _, err := time.LoadLocation(name); err != nil || name == "Local" {
-		invalid[field] = codeInvalid
+		invalid[field] = input.Wrong
 	}
 }
 
 // checkWorkingDays expects sorted days.
-func checkWorkingDays(days []int, field string, invalid Invalid) {
+func checkWorkingDays(days []int, field string, invalid input.Invalid) {
 	switch {
 	case len(days) == 0:
-		invalid[field] = codeRequired
+		invalid[field] = input.Required
 	case days[0] < 0 || days[len(days)-1] > 6 || len(slices.Compact(slices.Clone(days))) != len(days):
-		invalid[field] = codeInvalid
-	}
-}
-
-func checkPassword(password, field string, invalid Invalid) {
-	err := auth.CheckNewPassword(password)
-	switch {
-	case password == "":
-		invalid[field] = codeRequired
-	case errors.Is(err, auth.ErrPasswordTooShort):
-		invalid[field] = codeTooShort
-	case errors.Is(err, auth.ErrPasswordTooLong):
-		invalid[field] = codeTooLong
-	case err != nil:
-		invalid[field] = codeInvalid
+		invalid[field] = input.Wrong
 	}
 }

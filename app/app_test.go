@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/api"
+	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/config"
 	"github.com/Milestones-Insights-Learning-Evidence/MILE/internal/observability"
 )
 
@@ -176,5 +177,18 @@ func TestAcceptedInsecureDatabaseIsLogged(t *testing.T) {
 	log.Reset()
 	if err := checkDatabaseTLS("development", "MILE_DATABASE_URL", url, false, logger); err != nil || log.Len() != 0 {
 		t.Errorf("development: err %v, log %q; want neither", err, log.String())
+	}
+}
+
+func TestPublicURL(t *testing.T) {
+	for _, tc := range []struct{ env, domain, address, want string }{
+		{"production", "mile.example.org", "0.0.0.0:8000", "https://mile.example.org"},
+		{"production", "mile.example.org:8443", "0.0.0.0:8000", "https://mile.example.org:8443"},
+		{"development", "localhost", "127.0.0.1:8000", "http://localhost:8000"},
+		{"development", "localhost:9000", "0.0.0.0:8000", "http://localhost:9000"},
+	} {
+		if got := publicURL(config.Config{Env: tc.env, AppDomain: tc.domain, HTTPAddr: tc.address}); got != tc.want {
+			t.Errorf("%s, %s, %s: %s; want %s", tc.env, tc.domain, tc.address, got, tc.want)
+		}
 	}
 }

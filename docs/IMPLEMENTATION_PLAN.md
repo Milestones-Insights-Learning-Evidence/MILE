@@ -29,7 +29,7 @@ Do not silently resolve conflicts by mixing incompatible requirements. Record th
 | Phase 0, foundation | Merged 11 December 2026; CI passes. The comparison with decisions workbook v9 remains (`docs/gates/phase-0.md`). | Finish the comparison. |
 | Phase 1, HTTP runtime | Re-verified and merged 16 December 2026; CI passes (`docs/gates/phase-1.md`). | None. |
 | Phase 2, persistence | Merged 26 December 2026 (PRs #5 and #6); CI passes (`docs/gates/phase-2.md`). | None. |
-| Phase 3, sign-in and setup | Started. The permissions matrix is agreed (`docs/permissions.md`), and `internal/authz` decides access from it. Migration `0008` holds roles, sessions and sign-in links, and `internal/auth` hashes passwords and makes tokens. `internal/setup` creates the first administrator, then the organisation. People can sign in and out through the API. | Accounts: invitations, reset links, deactivation and roles. |
+| Phase 3, sign-in and setup | Started. The permissions matrix is agreed (`docs/permissions.md`), and `internal/authz` decides access from it. Migration `0008` holds roles, sessions and sign-in links, and `internal/auth` hashes passwords and makes tokens. `internal/setup` creates the first administrator, then the organisation. People can sign in and out through the API. `internal/people` creates cohorts and invites interns, mentors and administrators with a one-time link. A forgotten password is reset with a link, and everyone can change their own. | Accounts: deactivation, roles, names and mentors. Then sending links by email, the recovery command, OIDC and the screens. |
 | Phases 4 to 10 | Not started. | |
 | Validation track | Not started. It was due to start with Phase 2. | Start with Phase 3. |
 
@@ -153,7 +153,7 @@ Destinations an administrator can configure. A new one needs its own setting and
 
 | Destination | Edition and phase | What is sent |
 | --- | --- | --- |
-| The customer's mail server | Community, Phase 5 | Notification and password-reset emails (DEC70). |
+| The customer's mail server | Community, Phases 3 and 5 | Invitation and password-reset links (Phase 3); notifications (Phase 5, DEC70). |
 | Slack | Community, Phase 5 | The same notifications. A cloud service; left off on an air-gapped network. |
 | Identity provider (OIDC) | Community, Phase 3 | Sign-in requests. The server keeps the provider's subject and the verified email, and no tokens (DEC59). |
 | S3-compatible backup storage | Community, Phase 10 | Encrypted backup files, to the customer's own endpoint (DEC54). |
@@ -272,6 +272,8 @@ Use `api -> application services -> repository interfaces`, with SQLc/pgx adapte
 | `extension/` (exported) | Bridge interfaces with safe Community stubs, and the points where an Enterprise build registers routes, migrations, job handlers, settings, entitlements and UI assets. No Enterprise implementation lives in this repository. |
 | `internal/config` | Validated environment settings and `_FILE` secrets. One prefix; no legacy aliases. |
 | `internal/authz` | Who may do what: the code form of `docs/permissions.md`, with no HTTP or database code. |
+| `internal/people` | Accounts and cohorts: invitations, joining, memberships. |
+| `internal/input` | The rules for what people type. |
 | `internal/setup` | First-run setup. |
 | `internal/api`, `internal/auth` | HTTP, sessions, CSRF, request limits, basic OIDC. |
 | `internal/workflow`, `internal/reason`, `internal/hr` | Domain rules and evidence calculations. |
@@ -323,7 +325,7 @@ ADR-08 holds the inventory and the rules. Keep it current: every new secret is a
 - Database credentials for the four roles, the master key and the other process secrets come from the environment or a `_FILE`. They are never in the database.
 - The master key, supplied by the operator, encrypts every secret stored in the database and wraps the notebook key. Once an encrypted value exists, `serve` refuses to start without it. Losing it makes encrypted settings and notebooks unreadable; the install guide says so plainly and tells the operator to keep a spare copy with the private backup key, not with the backups.
 - Mail, Slack and identity-provider secrets are never returned by the API after saving, and are left out of exports, logs, the settings change log and the support bundle.
-- Session, invitation and reset tokens are stored as hashes. Rotating the session and CSRF secrets ends sessions safely.
+- Session, invitation and reset tokens are random and stored as hashes. No session or CSRF secret exists: deleting a session's row ends it at once.
 - The backup key is kept apart from the backup folder. A restored database is fully readable only with this key and the master key, and the restore test proves both are needed and sufficient. The backup key is a public key, so the server can write backups it cannot read (ADR-08, O61).
 - The Enterprise licence signing key stays offline and never on a build server.
 
@@ -417,7 +419,7 @@ Work:
 - Tables for identity-provider links, role assignments, sessions, invitation links and reset links, each following section 6.6. Tokens are stored as hashes (DEC65). The IP address is kept on sessions and sign-in audit entries only; there is no "last active" indicator; a failed sign-in for an unknown name stores nothing that was typed (DEC71).
 - Roles: intern, mentor, department administrator, HR administrator, system administrator, with assignment rules. A person may hold more than one role.
 - A permissions matrix in `docs/` (role by action by resource, including who may create, assign and move tasks; DEC50, DEC68). The authorisation tests are derived from it. The code checks permissions, not role names, so custom roles can be added later without changing the checks (O70).
-- Account lifecycle that works with no mail server: invitation by a one-time link the administrator copies; password reset by an administrator-issued link, and by email only when mail is configured; deactivation that revokes sessions at once; role changes; an intern leaving early.
+- Account lifecycle that works with no mail server: invitation by a one-time link the administrator copies; password reset by an administrator-issued link; both links sent by email as well when the operator has configured a mail server (`MILE_SMTP_*`), straight away and never through the outbox, because only their hashes are stored; deactivation that revokes sessions at once; role changes; an intern leaving early.
 - Enforce authorisation at service and query boundaries, including exports and realtime subscriptions.
 - Basic OIDC: one provider configured by issuer URL, client ID and secret; accounts linked by verified email; a local administrator login always remains. The server keeps the provider's subject and no tokens (DEC59).
 - The master-key start-up check, from the first stored secret (ADR-08).

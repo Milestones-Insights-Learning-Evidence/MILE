@@ -58,6 +58,15 @@ func (q *Queries) EndSessionByToken(ctx context.Context, tokenHash []byte) error
 	return err
 }
 
+const endSessionsOf = `-- name: EndSessionsOf :exec
+DELETE FROM sessions WHERE user_id = $1
+`
+
+func (q *Queries) EndSessionsOf(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, endSessionsOf, userID)
+	return err
+}
+
 const replacePasswordHash = `-- name: ReplacePasswordHash :execrows
 UPDATE users SET password_hash = $2 WHERE id = $1 AND password_hash = $3
 `

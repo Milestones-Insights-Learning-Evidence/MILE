@@ -52,3 +52,45 @@ func (ns NullGrantedRole) Value() (driver.Value, error) {
 	}
 	return string(ns.GrantedRole), nil
 }
+
+type SignInLinkKind string
+
+const (
+	SignInLinkKindInvitation    SignInLinkKind = "invitation"
+	SignInLinkKindPasswordReset SignInLinkKind = "password_reset"
+)
+
+func (e *SignInLinkKind) Scan(src any) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = SignInLinkKind(s)
+	case string:
+		*e = SignInLinkKind(s)
+	default:
+		return fmt.Errorf("unsupported scan type for SignInLinkKind: %T", src)
+	}
+	return nil
+}
+
+type NullSignInLinkKind struct {
+	SignInLinkKind SignInLinkKind
+	Valid          bool // Valid is true if SignInLinkKind is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullSignInLinkKind) Scan(value any) error {
+	if value == nil {
+		ns.SignInLinkKind, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.SignInLinkKind.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullSignInLinkKind) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.SignInLinkKind), nil
+}

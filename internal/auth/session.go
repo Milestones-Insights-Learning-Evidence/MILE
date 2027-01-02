@@ -254,6 +254,79 @@ func (s *Sessions) SignOut(ctx context.Context, session Session, client Client) 
 	return nil
 }
 
+// ChangePassword replaces the person's password, which takes the one they have:
+// wrong ones count towards the limits of signing in. It ends all their sessions
+// and any unused link, and opens a new session for this browser.
+func (s *Sessions) ChangePassword(ctx context.Context, session Session, current, next string, client Client) (token string, expires time.Time, err error) {
+	giveBack, err := s.countAttempt(session.Email, client.Address)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	token, expires, err = s.changePassword(ctx, session, current, next, client)
+	if !errors.Is(err, ErrWrongCredentials) {
+		giveBack()
+	}
+	return token, expires, err
+}
+
+func (s *Sessions) changePassword(ctx context.Context, session Session, current, next string, client Client) (string, time.Time, error) {
+	fail := func(err error) (string, time.Time, error) { return "", time.Time{}, err }
+	person := pgtype.UUID{Bytes: session.Caller.ID, Valid: true}
+	entry := queries.RecordAuditParams{
+		ActorUserID: person, Action: "auth.password_change", TargetKind: text("user"), TargetID: person, Outcome: "ok", Ip: address(client.Address),
+	}
+	q := queries.New(s.db.Pool())
+	account, err := q.AccountByEmail(ctx, session.Email)
+	if err != nil {
+		return fail(fmt.Errorf("look the account up: %w", err))
+	}
+	match, _, err := VerifyPassword(ctx, current, account.PasswordHash.String)
+	if err != nil {
+		return fail(fmt.Errorf("check the password: %w", err))
+	}
+	if !match {
+		entry.Outcome = "failed"
+		if err := q.RecordAudit(ctx, entry); err != nil {
+			return fail(fmt.Errorf("record the failed password change: %w", err))
+		}
+		return fail(ErrWrongCredentials)
+	}
+	hash, err := HashPassword(ctx, next)
+	if err != nil {
+		return fail(fmt.Errorf("hash the new password: %w", err))
+	}
+	token, tokenHash := NewToken()
+	var expires time.Time
+	err = s.db.InTx(ctx, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		q := queries.New(tx)
+		changed, err := q.ReplacePasswordHash(ctx, queries.ReplacePasswordHashParams{ID: person, NewHash: text(hash), OldHash: account.PasswordHash})
+		if err != nil {
+			return err
+		}
+		if changed == 0 { // it was changed meanwhile, so this one is no longer right
+			return ErrWrongCredentials
+		}
+		if err := q.EndSessionsOf(ctx, person); err != nil {
+			return err
+		}
+		if err := q.DeleteLinkOf(ctx, person); err != nil {
+			return err
+		}
+		end, err := q.StartSession(ctx, queries.StartSessionParams{
+			TokenHash: tokenHash, UserID: person, PasswordHash: text(hash), Ip: address(client.Address), Browser: text(client.Browser),
+		})
+		if err != nil {
+			return err
+		}
+		expires = end.Time
+		return q.RecordAudit(ctx, entry)
+	})
+	if err != nil {
+		return fail(fmt.Errorf("change the password: %w", err))
+	}
+	return token, expires, nil
+}
+
 // text is NULL when empty.
 func text(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
 
